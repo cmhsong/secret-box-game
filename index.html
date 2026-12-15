@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비밀상자 게임 — 특징을 듣고 물건 이름 말하기</title>
+<meta name="description" content="비밀상자 속 물건의 특징을 듣고 이름을 말하는 수업용 3D 게임. 방석게임(두 팀 대결) 포함.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎁%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#6c3fd1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script src="vendor/confetti.browser.js"></script>
+</head>
+<body>
+<header class="top">
+  <button class="logo" data-act="home" title="처음 화면으로">🎁 비밀상자</button>
+  <div id="score" class="score" aria-live="polite"></div>
+  <button id="voiceBtn" class="chipbtn" data-act="voice" aria-pressed="true">🔊 목소리 켬</button>
+</header>
+
+<main>
+  <section id="stage" class="stage" aria-label="3차원 비밀상자">
+    <canvas id="c"></canvas>
+    <div id="bubble" class="bubble" hidden></div>
+    <div id="teamflag" class="teamflag" hidden></div>
+    <div id="stagetip" class="stagetip">손가락이나 마우스로 끌면 돌아가요</div>
+  </section>
+  <section id="panel" class="panel"></section>
+</main>
+
+<noscript>이 게임은 자바스크립트가 필요해요.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

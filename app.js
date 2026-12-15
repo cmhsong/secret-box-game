@@ -1,0 +1,668 @@
+// 비밀상자 게임 — 화면과 놀이 규칙
+import { CATALOG, CATS } from './items.js';
+import { SHAPES, hasModel } from './models.js';
+import * as stage from './scene.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').toLowerCase().replace(/[\s.,!?~'"“”‘’·…]/g, '');
+const hasJong = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && c % 28 !== 0; };
+const josa = (w, a, b) => w + (hasJong(w) ? a : b);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ───────── 저장 ─────────
+const KEY = 'secretbox.v1';
+let store = { ov: {}, custom: [], set: {} };
+try { store = Object.assign(store, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* 처음 */ }
+const S = store.set = Object.assign({ voice: true, max: 10, mode: 'say', game: 'solo', cats: ['all'], teams: ['청팀', '홍팀'] }, store.set);
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* 저장 못 해도 놀이는 계속 */ } };
+
+const COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#6c3fd1', '#ec407a', '#8d6e63', '#fafafa', '#37474f'];
+
+// ───────── 물건 ─────────
+const catItem = c => ({ id: c.id, name: c.name, alias: c.alias || [], cat: c.cat, model: { t: 'cat', id: c.id }, f: (store.ov[c.id] || c.f).slice(), builtin: true });
+const customItem = c => ({ id: c.id, name: c.name, alias: (c.alias || []).slice(), cat: 'custom', model: { ...c.model }, f: c.f.slice() });
+function findByName(name) {
+  const n = norm(name);
+  const c = CATALOG.find(c => [c.name, ...(c.alias || [])].some(a => norm(a) === n));
+  if (c) return catItem(c);
+  const u = store.custom.find(c => norm(c.name) === n);
+  return u ? customItem(u) : null;
+}
+function persist(item) {
+  if (item.builtin) {
+    const def = CATALOG.find(c => c.id === item.id).f;
+    if (JSON.stringify(def) === JSON.stringify(item.f)) delete store.ov[item.id]; else store.ov[item.id] = item.f.slice();
+  } else if (item.cat === 'custom') {
+    const rec = { id: item.id, name: item.name, alias: item.alias.slice(), model: { ...item.model }, f: item.f.slice() };
+    const i = store.custom.findIndex(c => c.id === item.id);
+    if (i >= 0) store.custom[i] = rec; else store.custom.push(rec);
+  }
+  save();
+}
+function pickFeats(f, max) {
+  if (!max || f.length <= max) return f.slice();
+  const out = [];
+  for (let i = 0; i < max; i++) out.push(f[Math.round(i * (f.length - 1) / (max - 1))]);
+  return out;
+}
+
+// ───────── 소리 ─────────
+let voices = [];
+if ('speechSynthesis' in window) {
+  const load = () => { voices = speechSynthesis.getVoices(); };
+  load(); speechSynthesis.addEventListener('voiceschanged', load);
+}
+function speak(text) {
+  if (!S.voice || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ko-KR'; u.rate = 0.9;
+  const v = voices.find(v => v.lang && v.lang.replace('_', '-').startsWith('ko'));
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+let ac;
+function tone(f, at, d, type = 'sine', vol = 0.14) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.001, at + d);
+  o.connect(g).connect(ac.destination); o.start(at); o.stop(at + d);
+}
+function sfx(k) {
+  if (!S.voice) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const n = ac.currentTime;
+    if (k === 'ok') [523, 659, 784, 1047].forEach((f, i) => tone(f, n + i * 0.1, 0.28));
+    if (k === 'no') { tone(220, n, 0.25, 'square', 0.07); tone(165, n + 0.2, 0.35, 'square', 0.07); }
+    if (k === 'hint') tone(880, n, 0.12);
+    if (k === 'grab') { tone(660, n, 0.1, 'triangle'); tone(990, n + 0.08, 0.16, 'triangle'); }
+  } catch { /* 소리 없이 진행 */ }
+}
+
+// ───────── 상태 ─────────
+let view = 'home';
+let cur = null;      // 지금 문제
+let mk = null;       // 문제 만들기에서 고른 물건
+let shared = null;   // 링크로 받은 문제
+const used = new Set();
+const score = { ok: 0, total: 0, stars: 0, team: [0, 0] };
+let turnTimer = null, pending = null;
+const panel = $('#panel'), bubbleEl = $('#bubble'), flagEl = $('#teamflag');
+const cushion = () => S.game === 'cushion';
+
+function bubble(text, tag) {
+  if (!text) { bubbleEl.hidden = true; return; }
+  bubbleEl.hidden = false;
+  bubbleEl.innerHTML = (tag ? `<small>${esc(tag)}</small>` : '') + esc(text);
+  bubbleEl.classList.remove('pop'); void bubbleEl.offsetWidth; bubbleEl.classList.add('pop');
+}
+function renderScore() {
+  const el = $('#score');
+  if (cushion()) el.innerHTML = `<b class="t0">${esc(S.teams[0])} ${score.team[0]}</b> : <b class="t1">${score.team[1]} ${esc(S.teams[1])}</b>`;
+  else el.textContent = score.total ? `⭐ ${score.stars}  ·  ${score.ok}/${score.total} 문제` : '';
+  const vb = $('#voiceBtn');
+  vb.setAttribute('aria-pressed', S.voice); vb.textContent = S.voice ? '🔊 소리 켬' : '🔇 소리 끔';
+}
+function clearTimers() {
+  clearInterval(turnTimer); turnTimer = null;
+  clearTimeout(pending); pending = null;
+}
+function go(v) {
+  clearTimers();
+  view = v;
+  render();
+}
+
+// ───────── 화면 그리기 ─────────
+function render() {
+  renderScore();
+  flagEl.hidden = true;
+  if (view === 'home') return renderHome();
+  if (view === 'make') return renderMake();
+  if (view === 'play') return renderPlay();
+  if (view === 'done') return renderDone();
+  if (view === 'shared') return renderShared();
+}
+const seg = (act, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
+
+function renderHome() {
+  stage.setCushionMode(cushion());
+  stage.setMode('box');
+  bubble(cushion() ? '방석을 먼저 잡고 정답을 외쳐요!' : '상자 안에 무엇이 있을까요?', cushion() ? 'MC 유재석' : '');
+  const all = S.cats.includes('all');
+  const catChips = [['all', '🎁 모두'], ...CATS.map(c => [c.id, `${c.icon} ${c.name}`]), ...(store.custom.length ? [['custom', '⭐ 내가 만든 문제']] : [])]
+    .map(([id, l]) => `<button class="chip" data-act="cat" data-v="${id}" aria-pressed="${id === 'all' ? all : !all && S.cats.includes(id)}">${l}</button>`).join(' ');
+  const catName = all ? '모든 물건' : S.cats.map(id => id === 'custom' ? '내가 만든 문제' : (CATS.find(c => c.id === id) || {}).name).filter(Boolean).join('·');
+  const sum = `${catName} · 특징 ${S.max ? S.max + '개' : '모두'} · ${S.mode === 'say' ? '말하기·쓰기' : '보기 고르기'}`;
+  const modeCard = (v, icon, title, desc) => `<button class="mode" data-act="game" data-v="${v}" aria-pressed="${S.game === v}">
+      <span class="mi">${icon}</span><span class="mt">${title}</span><span class="md">${desc}</span></button>`;
+  panel.innerHTML = `
+    <h1>비밀상자 안에<br>무엇이 있을까요?</h1>
+    <p class="lead">특징을 하나씩 듣고, 물건의 이름을 말해 보세요.</p>
+
+    <div class="step"><b>1</b> 놀이 방법을 골라요</div>
+    <div class="modes">
+      ${modeCard('solo', '🙋', '다 함께 맞히기', '특징을 듣고 누구나 답해요')}
+      ${modeCard('cushion', '🟡', '방석게임', '방석을 먼저 잡은 팀이 답해요')}
+    </div>
+    ${cushion() ? `<div class="card tight">
+        <div class="row">
+          <input class="grow" type="text" id="team0" maxlength="8" value="${esc(S.teams[0])}" aria-label="왼쪽 팀 이름" style="border-color:var(--blue)">
+          <span class="vs">VS</span>
+          <input class="grow" type="text" id="team1" maxlength="8" value="${esc(S.teams[1])}" aria-label="오른쪽 팀 이름" style="border-color:var(--red)">
+        </div>
+        <p class="mini" style="margin:8px 0 0">MC 유재석 피규어가 특징을 읽어 줘요. 틀린 팀은 다음 특징까지 쉬어요.
+        적게 듣고 맞힐수록 점수가 커요(3·2·1점). 키보드 <kbd>A</kbd> 왼쪽 팀 · <kbd>L</kbd> 오른쪽 팀</p>
+      </div>` : ''}
+
+    <div class="step"><b>2</b> 시작해요</div>
+    <div class="stack">
+      <button class="btn big gold" data-act="start">▶ 게임 시작</button>
+      <button class="btn ghost" data-act="make">✏️ 내가 물건 넣기 <span class="sub">문제 내기</span></button>
+    </div>
+
+    <details class="card opts" ${S.optOpen ? 'open' : ''} id="opts">
+      <summary><span>⚙️ 설정</span><span class="sum">${esc(sum)}</span></summary>
+      <div class="label">물건 종류</div>
+      <div class="row">${catChips}</div>
+      <div class="label">특징 개수 <span class="mini">한 문제에 들려줄 수</span></div>
+      ${seg('max', S.max, [[5, '5개'], [7, '7개'], [10, '10개'], [0, '모두']])}
+      <div class="label">답하는 방법</div>
+      ${seg('mode', S.mode, [['say', '🎤 말하기 · 쓰기'], ['pick', '👆 보기에서 고르기']])}
+      ${score.total ? `<div style="margin-top:14px"><button class="btn ghost sm" data-act="reset-score">점수 지우기</button></div>` : ''}
+    </details>
+    <p class="foot">물건 ${CATALOG.length}가지 · 물건마다 특징 10개 · 직접 만든 문제는 이 기기에만 저장돼요.<br>
+    오픈소스 <a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">three.js</a>(MIT) ·
+    <a href="https://github.com/catdad/canvas-confetti" target="_blank" rel="noopener">canvas-confetti</a>(ISC) ·
+    글꼴 Jua, Noto Sans KR(OFL) · <a href="https://github.com/cmhsong/secret-box-game" target="_blank" rel="noopener">소스 코드</a></p>`;
+}
+
+// 특징 추가 입력칸 (만들기·놀이·결과 화면에서 함께 쓴다)
+function adderHTML(name, open = true) {
+  const tpl = [['색깔', '색깔은 ○○색이에요.'], ['모양', '모양은 ○○해요.'], ['크기', '크기는 ○○만 해요.'], ['촉감', '만지면 ○○해요.'], ['쓰임', '○○할 때 써요.'],
+    ['장소', '○○에서 볼 수 있어요.'], ['소리', '○○ 소리가 나요.'], ['맛·냄새', '○○한 맛이 나요.'], ['재료', '○○(으)로 만들어요.']];
+  return `<div id="adder" ${open ? '' : 'hidden'}>
+    <div class="label">특징 추가하기 — 아래 낱말을 누르면 문장 틀이 들어가요</div>
+    <div class="row" style="margin-bottom:8px">
+      ${tpl.map(([l, t]) => `<button class="chip" data-act="tpl" data-v="${esc(t)}">${l}</button>`).join('')}
+      ${name ? `<button class="chip" data-act="auto-len">글자 수</button><button class="chip" data-act="auto-cho">첫소리</button>` : ''}
+    </div>
+    <div class="row"><input class="grow" type="text" id="newf" maxlength="100" placeholder="예) 만지면 말랑말랑해요." aria-label="새 특징">
+      <button class="btn sm" data-act="addf">추가</button></div>
+    <div class="mini" id="adderMsg" style="min-height:20px;margin-top:4px"></div>
+  </div>`;
+}
+const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+function autoHint(kind, name) {
+  const n = name.replace(/\s/g, '');
+  if (kind === 'len') return `이름은 ${[...n].length}글자예요.`;
+  const code = n.charCodeAt(0) - 0xac00;
+  return code >= 0 && code < 11172 ? `이름의 첫 글자는 '${CHO[Math.floor(code / 588)]}' 소리로 시작해요.` : `이름은 '${n[0]}'(으)로 시작해요.`;
+}
+
+function renderMake() {
+  stage.setCushionMode(false);
+  const it = mk && mk.item;
+  if (it) { stage.setObject(it.model); stage.setMode('preview'); bubble(''); }
+  else { stage.setMode('box'); bubble('어떤 물건을 넣을까요?'); }
+  const names = CATALOG.map(c => `<option value="${esc(c.name)}">`).join('');
+  let h = `
+    <h1>내가 물건 넣기</h1>
+    <div class="warn">🙈 문제 내는 사람만 보세요! 맞히는 친구에게는 화면을 보여 주지 않아요.</div>
+    <div class="card">
+      <div class="label" style="margin-top:0">상자에 넣을 물건 이름</div>
+      <div class="row"><input class="grow" type="text" id="mkname" maxlength="20" list="names" placeholder="예) 사과, 우산, 배구공" value="${it ? esc(it.name) : ''}" autocomplete="off">
+        <button class="btn" data-act="mk-build">3D로 만들기</button></div>
+      <datalist id="names">${names}</datalist>
+      ${store.custom.length ? `<div class="label">내가 만든 문제</div><div class="row">${store.custom.map(c => `<button class="chip" data-act="mk-load" data-v="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
+    </div>`;
+  if (it) {
+    const need = Math.max(0, 5 - it.f.length);
+    h += `<div class="card">
+      <h3 style="margin-top:0">① 3차원 모형</h3>`;
+    if (it.builtin) h += `<p class="mini">‘${esc(it.name)}’ 모형을 왼쪽에 만들었어요. 끌어서 돌려 볼 수 있어요.</p>`;
+    else {
+      const simId = it.model.t === 'cat' ? it.model.id : '';
+      h += `<p class="mini">‘${esc(it.name)}’${hasJong(it.name) ? '은' : '는'} 준비된 모형이 없어요. 닮은 모양과 색을 골라 만들어요.</p>
+        <div class="label">모양</div>
+        <div class="shapes">${SHAPES.map(s => `<button class="chip" data-act="mk-shape" data-v="${s.id}" aria-pressed="${it.model.t === 'shape' && it.model.s === s.id}">${s.name}</button>`).join('')}</div>
+        <div class="label">색깔</div>
+        <div class="swatches">${COLORS.map(c => `<button data-act="mk-color" data-v="${c}" style="background:${c}" aria-label="색 ${c}" aria-pressed="${it.model.t === 'shape' && it.model.c === c}"></button>`).join('')}</div>
+        <div class="label">또는 닮은 물건의 모형 빌려 쓰기</div>
+        <select id="mksim"><option value="">— 고르지 않음 —</option>${CATALOG.map(c => `<option value="${c.id}" ${simId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        <div class="label">정답으로 인정할 다른 이름 (쉼표로 나누어 써요)</div>
+        <input type="text" id="mkalias" maxlength="60" value="${esc(it.alias.join(', '))}" placeholder="예) 발리볼">`;
+    }
+    h += `</div>
+    <div class="card">
+      <h3 style="margin-top:0">② 특징 ${it.f.length}개 ${need ? `<span class="mini">(${need}개 더 필요해요 · 5개 이상)</span>` : '<span class="mini">✓ 준비됐어요</span>'}</h3>
+      <p class="mini">위에서부터 차례로 들려줘요. 어려운 특징을 위에, 쉬운 특징을 아래에 두면 좋아요.</p>
+      <ol class="flist">${it.f.map((t, i) => `<li><span class="n">${i + 1}</span><span class="tx">${esc(t)}</span>
+        <button class="icon" data-act="f-up" data-i="${i}" aria-label="위로" ${i ? '' : 'disabled'}>▲</button>
+        <button class="icon" data-act="f-down" data-i="${i}" aria-label="아래로" ${i < it.f.length - 1 ? '' : 'disabled'}>▼</button>
+        <button class="icon del" data-act="f-del" data-i="${i}" aria-label="지우기">✕</button></li>`).join('')}</ol>
+      ${adderHTML(it.name)}
+      ${it.builtin && store.ov[it.id] ? `<button class="btn ghost sm" data-act="f-reset">기본 특징으로 되돌리기</button>` : ''}
+    </div>
+    <div class="stack">
+      <button class="btn big gold" data-act="mk-start" ${need ? 'disabled' : ''}>🎁 상자에 넣고 시작</button>
+      <div class="row">
+        <button class="btn ghost sm grow" data-act="mk-link" ${need ? 'disabled' : ''}>🔗 문제 링크 복사</button>
+        ${!it.builtin && store.custom.some(c => c.id === it.id) ? `<button class="btn no sm" data-act="mk-del">이 문제 지우기</button>` : ''}
+      </div>
+      <div class="mini" id="mkMsg"></div>
+    </div>`;
+  }
+  panel.innerHTML = h;
+}
+
+function renderPlay() {
+  const c = cur;
+  const ansHTML = S.mode === 'pick'
+    ? `<div class="choices">${c.choices.map(n => `<button class="btn ghost ansctl" data-act="choose" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>`
+    : `<div class="row">
+        <button class="btn mic ansctl" data-act="mic" id="micBtn" aria-label="말로 답하기">🎤 말하기</button>
+        <input class="grow ansctl" type="text" id="ans" maxlength="30" placeholder="물건 이름을 써요" autocomplete="off" aria-label="정답">
+        <button class="btn ansctl" data-act="submit">확인</button></div>`;
+  panel.innerHTML = `
+    <div class="step"><b>1</b> 특징을 들어요</div>
+    <div class="prog" id="prog"></div>
+    <ul class="hints" id="hints"></ul>
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn gold grow" data-act="hint" id="hintBtn">💡 다음 특징 듣기</button>
+      <button class="btn ghost" data-act="adder-toggle">＋ 특징 추가</button>
+    </div>
+    <div class="card" id="adderCard" hidden>${adderHTML('')}</div>
+    ${cushion() ? `<div class="step"><b>2</b> 방석을 먼저 잡은 팀이 답해요</div>
+      <div class="buzz">
+        <button class="btn t0" data-act="grab" data-v="0" id="buzz0">🟡 ${esc(S.teams[0])} 방석!<small>키보드 A</small></button>
+        <button class="btn t1" data-act="grab" data-v="1" id="buzz1">🟡 ${esc(S.teams[1])} 방석!<small>키보드 L</small></button>
+      </div>
+      <div class="timer" id="timer" hidden><i></i></div>` : '<div class="step"><b>2</b> 무엇일까요? 이름을 말해요</div>'}
+    ${ansHTML}
+    <div class="fb" id="fb" aria-live="polite"></div>
+    <div class="teacher">
+      <span class="mini">선생님 버튼 · 말로 답했을 때</span>
+      <div class="row">
+        <button class="btn ok sm" data-act="t-ok">⭕ 맞았어요</button>
+        <button class="btn no sm" data-act="t-no">❌ 틀렸어요</button>
+        <button class="btn ghost sm" data-act="reveal">👀 정답 보기</button>
+      </div>
+    </div>`;
+  updateHints();
+  updateTurn();
+}
+function updateHints(fresh) {
+  const c = cur;
+  $('#prog').innerHTML = c.feats.map((_, i) => `<i class="${i < c.shown ? 'on' : ''}"></i>`).join('') + `<span>특징 ${c.shown} / ${c.feats.length}</span>`;
+  const ul = $('#hints');
+  ul.innerHTML = c.feats.slice(0, c.shown).map((t, i) => `<li class="${fresh && i === c.shown - 1 ? 'new' : ''}"><span class="n">${i + 1}</span><span class="tx">${esc(t)}</span>
+    <button class="say" data-act="resay" data-i="${i}" aria-label="${i + 1}번 특징 다시 듣기">🔊</button></li>`).join('');
+  if (fresh && ul.lastElementChild) ul.lastElementChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function updateTurn() {
+  if (view !== 'play') return;
+  const c = cur, more = c.shown < c.feats.length;
+  const hb = $('#hintBtn');
+  hb.disabled = !more || (cushion() && c.turn != null);
+  hb.textContent = more ? (c.shown ? '💡 다음 특징 듣기' : '💡 첫 번째 특징 듣기') : '특징을 모두 들었어요';
+  const locked = cushion() && c.turn == null;
+  panel.querySelectorAll('.ansctl').forEach(e => { e.disabled = locked; });
+  if (cushion()) {
+    [0, 1].forEach(t => { const b = $('#buzz' + t); b.disabled = c.turn != null || c.locked[t] || !c.shown; if (c.locked[t]) b.firstChild.textContent = `💤 ${S.teams[t]} 쉬어요`; else b.firstChild.textContent = `🟡 ${S.teams[t]} 방석!`; });
+    flagEl.hidden = c.turn == null;
+    if (c.turn != null) { flagEl.className = 'teamflag t' + c.turn; flagEl.textContent = `${S.teams[c.turn]} 차례!`; }
+    $('#timer').hidden = c.turn == null;
+  }
+}
+function fb(msg, cls = '') {
+  const e = $('#fb'); if (!e) return;
+  e.className = 'fb ' + cls; e.textContent = msg;
+}
+
+function renderDone() {
+  const c = cur, r = c.result, it = c.item;
+  let lead;
+  if (!r.ok) lead = '정답은…';
+  else if (cushion()) lead = `🎉 ${esc(S.teams[r.team])} 정답! +${r.pts}점`;
+  else lead = `🎉 특징 ${c.shown}개를 듣고 맞혔어요!`;
+  panel.innerHTML = `
+    <p class="center lead" style="margin-bottom:0">${lead}</p>
+    <div class="answer">${esc(it.name)}</div>
+    ${r.ok && !cushion() ? `<div class="stars" aria-label="별 ${r.pts}개">${'⭐'.repeat(r.pts)}${'☆'.repeat(3 - r.pts)}</div>` : ''}
+    <p class="center mini">3차원 ${esc(josa(it.name, '을', '를'))} 끌어서 돌려 보세요.</p>
+    <div class="stack" style="margin:12px 0">
+      <button class="btn big gold" data-act="next">${c.from === 'make' ? '✏️ 다른 물건 넣기' : '다음 문제 ▶'}</button>
+      <button class="btn ghost" data-act="home">처음으로</button>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">${esc(it.name)}의 특징 ${it.f.length}개</h3>
+      <ol class="flist">${it.f.map((t, i) => `<li><span class="n">${i + 1}</span><span class="tx">${esc(t)}</span>
+        <button class="icon" data-act="resay-all" data-i="${i}" aria-label="듣기">🔊</button></li>`).join('')}</ol>
+      ${c.from === 'shared' ? '' : adderHTML(it.name)}
+    </div>`;
+}
+
+function renderShared() {
+  stage.setCushionMode(false); stage.setMode('box');
+  bubble('비밀상자가 도착했어요!');
+  panel.innerHTML = `
+    <h1>🎁 비밀상자가 도착했어요!</h1>
+    <p class="lead">누군가 상자에 물건을 넣어 보냈어요. 특징 ${shared.f.length}개를 듣고 무엇인지 맞혀 보세요.</p>
+    <div class="stack">
+      <button class="btn big gold" data-act="shared-start">상자 열어 보기 ▶</button>
+      <button class="btn ghost" data-act="home">다른 문제 풀기</button>
+    </div>`;
+}
+
+// ───────── 놀이 ─────────
+function randomItem() {
+  const all = S.cats.includes('all');
+  let pool = CATALOG.filter(c => all || S.cats.includes(c.cat)).map(catItem);
+  if (all || S.cats.includes('custom')) pool = pool.concat(store.custom.filter(c => c.f.length >= 5).map(customItem));
+  if (!pool.length) pool = CATALOG.map(catItem);
+  let fresh = pool.filter(i => !used.has(i.id));
+  if (!fresh.length) { pool.forEach(i => used.delete(i.id)); fresh = pool; }
+  return fresh[Math.floor(Math.random() * fresh.length)];
+}
+function makeChoices(item) {
+  const same = CATALOG.filter(c => c.cat === item.cat && c.id !== item.id).map(c => c.name);
+  const rest = CATALOG.filter(c => c.cat !== item.cat && c.id !== item.id).map(c => c.name);
+  const others = shuffle(same).concat(shuffle(rest)).filter(n => norm(n) !== norm(item.name)).slice(0, 3);
+  return shuffle([item.name, ...others]);
+}
+function startPlay(item, from) {
+  clearTimers();
+  used.add(item.id);
+  cur = { item, from, feats: pickFeats(item.f, S.max), shown: 0, done: false, tries: 0, turn: null, locked: [false, false], choices: makeChoices(item), result: null };
+  stage.setCushionMode(cushion());
+  stage.setObject(item.model);
+  stage.setMode('box');
+  view = 'play';
+  render();
+  bubble('잘 들어 보세요!', cushion() ? 'MC 유재석' : '');
+  later(nextHint, 700);
+}
+function later(fn, ms) {
+  const c = cur;
+  clearTimeout(pending);
+  pending = setTimeout(() => { pending = null; if (cur === c && !c.done && view === 'play') fn(); }, ms);
+}
+function sayHint(i) {
+  const tx = cur.feats[i];
+  bubble(tx, cushion() ? `MC 유재석 · 특징 ${i + 1}` : `특징 ${i + 1}`);
+  speak(`${i + 1}번. ${tx}`);
+  stage.hop();
+}
+function nextHint() {
+  const c = cur;
+  if (!c || c.done || c.shown >= c.feats.length || (cushion() && c.turn != null)) return;
+  c.shown++;
+  c.locked = [false, false];
+  updateHints(true);
+  updateTurn();
+  sfx('hint');
+  sayHint(c.shown - 1);
+  fb(cushion() ? '아는 팀은 방석을 잡아요!' : '');
+}
+function isRight(ans) {
+  const raw = norm(ans), a = raw.replace(/(입니다|이에요|예요|이요|이다|요)$/, '');
+  return [cur.item.name, ...cur.item.alias].map(norm).filter(Boolean)
+    .some(n => raw === n || a === n || (n.length >= 2 && a.includes(n)));
+}
+function submit(ans) {
+  const c = cur;
+  if (!c || c.done) return;
+  if (cushion() && c.turn == null) return fb('방석을 먼저 잡아요!', 'no');
+  if (!norm(ans)) return fb('이름을 말하거나 써 주세요.');
+  isRight(ans) ? finish(true) : wrong(ans);
+}
+function wrong(ans) {
+  const c = cur;
+  if (!c || c.done) return;
+  c.tries++;
+  stage.shake(); sfx('no');
+  const more = c.shown < c.feats.length;
+  const said = ans ? `‘${ans}’ — ` : '';
+  if (!cushion()) {
+    fb(said + (more ? '아쉬워요! 특징을 하나 더 들어 봐요.' : '아쉬워요! 다시 생각해 봐요.'), 'no');
+    speak('아쉬워요. 다시 생각해 봐요.');
+    const i = $('#ans'); if (i) { i.value = ''; }
+    if (more) later(nextHint, 2200);
+    return;
+  }
+  const tm = c.turn;
+  if (tm == null) return;
+  c.locked[tm] = true;
+  endTurn();
+  const other = 1 - tm;
+  if (!c.locked[other]) {
+    fb(`${said}땡! ${josa(S.teams[tm], '은', '는')} 쉬어요. ${S.teams[other]}에게 기회!`, 'no');
+    speak(`땡! ${S.teams[other]}에게 기회가 있어요.`);
+  } else if (more) {
+    fb(`${said}두 팀 모두 땡! 다음 특징을 들어요.`, 'no');
+    speak('땡! 다음 특징을 들어 보세요.');
+    later(nextHint, 2400);
+  } else {
+    fb('두 팀 모두 땡! 정답을 알려 줄게요.', 'no');
+    later(() => finish(false), 1500);
+  }
+}
+function endTurn() {
+  clearInterval(turnTimer); turnTimer = null;
+  cur.turn = null;
+  stage.cushionHome();
+  const i = $('#ans'); if (i) i.value = '';
+  updateTurn();
+}
+function grab(team) {
+  const c = cur;
+  if (view !== 'play' || !cushion() || !c || c.done || c.turn != null || c.locked[team] || !c.shown) return;
+  clearTimeout(pending); pending = null;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  c.turn = team;
+  stage.cushionGrab(team); sfx('grab');
+  fb(`${S.teams[team]}! 정답을 말해요.`, 'ok');
+  updateTurn();
+  const bar = $('#timer i'), total = 15000, t0 = performance.now();
+  bar.style.width = '100%';
+  turnTimer = setInterval(() => {
+    const left = 1 - (performance.now() - t0) / total;
+    bar.style.width = Math.max(0, left * 100) + '%';
+    if (left <= 0) { fb('시간이 다 됐어요!', 'no'); wrong(''); }
+  }, 100);
+  const i = $('#ans'); if (i && matchMedia('(pointer:fine)').matches) i.focus();
+}
+function finish(ok) {
+  const c = cur;
+  if (!c || c.done) return;
+  const team = c.turn;
+  clearTimers();
+  c.done = true;
+  const pts = c.shown <= 3 ? 3 : c.shown <= 6 ? 2 : 1;
+  score.total++;
+  if (ok) { if (cushion()) score.team[team] += pts; else { score.ok++; score.stars += pts; } }
+  c.result = { ok, pts, team };
+  stage.setMode('open');
+  bubble('');
+  if (ok) {
+    sfx('ok'); stage.cheer();
+    if (window.confetti) {
+      window.confetti({ particleCount: 140, spread: 90, origin: { y: 0.55 } });
+      setTimeout(() => window.confetti({ particleCount: 80, spread: 120, origin: { y: 0.4 } }), 500);
+    }
+    speak(cushion() ? `정답! ${c.item.name}. ${S.teams[team]} ${pts}점!` : `정답! ${c.item.name}.`);
+  } else speak(`정답은 ${c.item.name}.`);
+  view = 'done';
+  render();
+  panel.scrollTop = 0;
+}
+
+// 말로 답하기 (음성 인식)
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function listen() {
+  if (!SR) return fb('이 브라우저는 말하기를 쓸 수 없어요. 글자로 써 주세요. (크롬·엣지 추천)', 'no');
+  if (rec) { rec.stop(); return; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  const c = cur, btn = $('#micBtn');
+  rec = new SR();
+  rec.lang = 'ko-KR'; rec.maxAlternatives = 5; rec.interimResults = false;
+  rec.onresult = e => {
+    if (cur !== c || c.done) return;
+    const alts = Array.from(e.results[0]).map(a => a.transcript.trim());
+    const hit = alts.find(a => isRight(a)) || alts[0];
+    const i = $('#ans'); if (i) i.value = hit;
+    submit(hit);
+  };
+  rec.onerror = e => { if (cur === c) fb(e.error === 'not-allowed' ? '마이크를 쓸 수 있게 허락해 주세요.' : '잘 못 들었어요. 다시 말해 주세요.', 'no'); };
+  rec.onend = () => { rec = null; if (btn) { btn.classList.remove('on'); btn.textContent = '🎤 말하기'; } };
+  try { rec.start(); btn.classList.add('on'); btn.textContent = '👂 듣는 중…'; fb('물건 이름을 크게 말해요!'); } catch { rec = null; }
+}
+
+// ───────── 특징 추가 ─────────
+function addFeature() {
+  const inp = $('#newf'), msg = $('#adderMsg');
+  const text = inp.value.trim().replace(/\s+/g, ' ');
+  const item = view === 'make' ? mk.item : cur.item;
+  if (!text) { msg.textContent = '특징을 써 주세요.'; return; }
+  if (text.includes('○')) { msg.textContent = '○○ 자리를 알맞은 말로 바꿔 주세요.'; return; }
+  const nm = norm(item.name);
+  if (nm.length >= 2 && norm(text).includes(nm)) { msg.textContent = '특징에 물건 이름이 들어 있어요. 이름은 빼고 써 주세요.'; return; }
+  if (item.f.includes(text)) { msg.textContent = '이미 있는 특징이에요.'; return; }
+  if (item.f.length >= 30) { msg.textContent = '특징은 30개까지 넣을 수 있어요.'; return; }
+  item.f.push(text);
+  persist(item);
+  if (view === 'play') {
+    // 방금 넣은 특징을 바로 다음 차례로 들려준다
+    cur.feats.splice(cur.shown, 0, text);
+    inp.value = ''; msg.textContent = '추가했어요!';
+    clearTimeout(pending); pending = null;
+    if (cushion() && cur.turn != null) { updateHints(); updateTurn(); } else nextHint();
+  } else {
+    const top = panel.scrollTop;
+    render();
+    panel.scrollTop = top;
+    const n = $('#newf'); if (n) n.focus();
+  }
+}
+
+// ───────── 문제 만들기 ─────────
+function mkBuild(name) {
+  name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+  if (!name) { const i = $('#mkname'); if (i) i.focus(); return; }
+  const found = findByName(name);
+  mk = { item: found || { id: 'u' + Date.now().toString(36), name, alias: [], cat: 'custom', model: { t: 'shape', s: 'sphere', c: '#fb8c00' }, f: [] } };
+  render();
+}
+const b64e = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+function shareLink(item) {
+  return location.origin + location.pathname + '#q=' + b64e(JSON.stringify({ n: item.name, a: item.alias, m: item.model, f: item.f }));
+}
+function readShared() {
+  const m = location.hash.match(/^#q=([\w-]+)$/);
+  if (!m) return null;
+  try {
+    const d = JSON.parse(b64d(m[1]));
+    const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+    const name = str(d.n, 20);
+    const f = (Array.isArray(d.f) ? d.f : []).map(x => str(x, 100)).filter(Boolean).slice(0, 30);
+    if (!name || !f.length) return null;
+    const mm = d.m || {};
+    const model = mm.t === 'cat' && hasModel(mm.id) ? { t: 'cat', id: mm.id }
+      : { t: 'shape', s: SHAPES.some(s => s.id === mm.s) ? mm.s : 'sphere', c: /^#[0-9a-f]{6}$/i.test(mm.c || '') ? mm.c : '#fb8c00' };
+    return { id: 'shared', name, alias: (Array.isArray(d.a) ? d.a : []).map(x => str(x, 20)).filter(Boolean).slice(0, 10), cat: 'shared', model, f };
+  } catch { return null; }
+}
+
+// ───────── 입력 처리 ─────────
+const ACT = {
+  home() { mk = null; go('home'); },
+  voice() { S.voice = !S.voice; save(); if (!S.voice && 'speechSynthesis' in window) speechSynthesis.cancel(); renderScore(); },
+  start() { startPlay(randomItem(), 'random'); },
+  make() { mk = null; go('make'); },
+  game(v) { S.game = v; save(); render(); },
+  max(v) { S.max = +v; save(); render(); },
+  mode(v) { S.mode = v; save(); render(); },
+  cat(v) {
+    if (v === 'all') S.cats = ['all'];
+    else {
+      let c = S.cats.filter(x => x !== 'all');
+      c = c.includes(v) ? c.filter(x => x !== v) : c.concat(v);
+      S.cats = c.length ? c : ['all'];
+    }
+    save(); render();
+  },
+  'reset-score'() { score.ok = score.total = score.stars = 0; score.team = [0, 0]; render(); },
+  hint() { clearTimeout(pending); pending = null; nextHint(); },
+  resay(_, el) { sayHint(+el.dataset.i); },
+  'resay-all'(_, el) { speak(cur.item.f[+el.dataset.i]); },
+  'adder-toggle'() { const c = $('#adderCard'); c.hidden = !c.hidden; if (!c.hidden) $('#newf').focus(); },
+  tpl(v) { const i = $('#newf'); i.value = v; i.focus(); const p = v.indexOf('○○'); if (p >= 0) i.setSelectionRange(p, p + 2); },
+  'auto-len'() { $('#newf').value = autoHint('len', (view === 'make' ? mk.item : cur.item).name); $('#newf').focus(); },
+  'auto-cho'() { $('#newf').value = autoHint('cho', (view === 'make' ? mk.item : cur.item).name); $('#newf').focus(); },
+  addf() { addFeature(); },
+  grab(v) { grab(+v); },
+  mic() { listen(); },
+  submit() { submit($('#ans').value); },
+  choose(v) { submit(v); },
+  't-ok'() { if (cushion() && cur.turn == null) return fb('어느 팀이 맞혔나요? 먼저 그 팀의 방석 버튼을 눌러 주세요.', 'no'); finish(true); },
+  't-no'() { if (cushion() && cur.turn == null) return fb('방석을 잡은 팀이 없어요.', 'no'); wrong(''); },
+  reveal() { cur.turn = null; finish(false); },
+  next() { cur.from === 'make' ? (mk = null, go('make')) : startPlay(randomItem(), 'random'); },
+  'shared-start'() { startPlay({ ...shared, f: shared.f.slice() }, 'shared'); },
+  'mk-build'() { mkBuild($('#mkname').value); },
+  'mk-load'(v) { mkBuild(v); },
+  'mk-shape'(v) { const it = mk.item; it.model = { t: 'shape', s: v, c: it.model.c || '#fb8c00' }; persistIfSaved(it); render(); },
+  'mk-color'(v) { const it = mk.item; it.model = { t: 'shape', s: it.model.s || 'sphere', c: v }; persistIfSaved(it); render(); },
+  'f-up'(_, el) { const f = mk.item.f, i = +el.dataset.i; [f[i - 1], f[i]] = [f[i], f[i - 1]]; persist(mk.item); keepScroll(); },
+  'f-down'(_, el) { const f = mk.item.f, i = +el.dataset.i; [f[i + 1], f[i]] = [f[i], f[i + 1]]; persist(mk.item); keepScroll(); },
+  'f-del'(_, el) { mk.item.f.splice(+el.dataset.i, 1); persist(mk.item); keepScroll(); },
+  'f-reset'() { delete store.ov[mk.item.id]; save(); mkBuild(mk.item.name); },
+  'mk-start'() { persist(mk.item); const it = mk.item; startPlay({ ...it, f: it.f.slice() }, 'make'); },
+  'mk-del'() { store.custom = store.custom.filter(c => c.id !== mk.item.id); save(); mk = null; render(); },
+  async 'mk-link'() {
+    const url = shareLink(mk.item), msg = $('#mkMsg');
+    try { await navigator.clipboard.writeText(url); msg.textContent = '링크를 복사했어요. 친구에게 보내면 이 문제를 바로 풀 수 있어요.'; }
+    catch { msg.innerHTML = `아래 주소를 복사해 보내세요.<br><input type="text" readonly value="${esc(url)}" onfocus="this.select()">`; }
+  },
+};
+function persistIfSaved(it) { if (it.f.length || store.custom.some(c => c.id === it.id)) persist(it); }
+function keepScroll() { const top = panel.scrollTop; render(); panel.scrollTop = top; }
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACT[el.dataset.act];
+  if (fn) fn(el.dataset.v, el);
+});
+document.addEventListener('toggle', e => { if (e.target.id === 'opts') { S.optOpen = e.target.open; save(); } }, true);
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'team0' || t.id === 'team1') { S.teams[+t.id.slice(4)] = t.value.trim().slice(0, 8) || (t.id === 'team0' ? '청팀' : '홍팀'); save(); renderScore(); }
+  if (t.id === 'mksim' && mk) { const it = mk.item; it.model = t.value ? { t: 'cat', id: t.value } : { t: 'shape', s: 'sphere', c: '#fb8c00' }; persistIfSaved(it); keepScroll(); }
+  if (t.id === 'mkalias' && mk) { mk.item.alias = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean).slice(0, 10); persistIfSaved(mk.item); }
+});
+document.addEventListener('keydown', e => {
+  const t = e.target, typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA';
+  if (e.key === 'Enter' && !e.isComposing && typing) {
+    if (t.id === 'ans') { e.preventDefault(); submit(t.value); }
+    if (t.id === 'newf') { e.preventDefault(); addFeature(); }
+    if (t.id === 'mkname') { e.preventDefault(); mkBuild(t.value); }
+    return;
+  }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || view !== 'play') return;
+  if (e.code === 'KeyA') { e.preventDefault(); grab(0); }
+  else if (e.code === 'KeyL') { e.preventDefault(); grab(1); }
+  else if (e.code === 'KeyN') { e.preventDefault(); ACT.hint(); }
+});
+
+// ───────── 시작 ─────────
+stage.init($('#c'), $('#stage'));
+shared = readShared();
+view = shared ? 'shared' : 'home';
+render();
+window.addEventListener('hashchange', () => { const s = readShared(); if (s) { shared = s; go('shared'); } });
