@@ -393,7 +393,7 @@ function later(fn, ms) {
 function sayHint(i) {
   const tx = cur.feats[i];
   bubble(tx, cushion() ? `MC 유재석 · 특징 ${i + 1}` : `특징 ${i + 1}`);
-  speak(`${i + 1}번. ${tx}`);
+  speak(tx);
   stage.hop();
 }
 function nextHint() {
