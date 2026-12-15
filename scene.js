@@ -1,11 +1,11 @@
 // 3차원 무대: 비밀상자, 상자 속 물건, 방석게임 진행자와 방석
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { buildModel, buildMC, buildCushion } from './models.js';
+import { buildModel, buildMC, buildCushion, EDIT_SCALE } from './models.js';
 
 let renderer, scene, camera, controls, clock;
 let boxG, lidPivot, objH, obj = null, mcG, cushion, ground;
-let mode = 'box', cushionOn = false;
+let mode = 'box', cushionOn = false, editOn = false, grid;
 let t = 0, openT = 0, shakeT = 0, hopT = 0, camT = 0, talkT = 0, cheerT = 0;
 const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
 const cushHome = new THREE.Vector3(2.5, -1.02, 1.9), cushTo = new THREE.Vector3();
@@ -100,6 +100,10 @@ export function init(canvas, host) {
   mcG = buildMC(); mcG.scale.setScalar(1.12); mcG.position.set(-2.5, -1.2, -1.5); mcG.rotation.y = 0.3; mcG.visible = false; scene.add(mcG);
   cushion = buildCushion(); cushion.scale.setScalar(0.75); cushion.position.copy(cushHome); cushion.visible = false; scene.add(cushion);
 
+  // 디자인 도구의 바닥 눈금
+  grid = new THREE.GridHelper(3 * EDIT_SCALE, 6, '#9d83e6', '#cfc3f0');
+  grid.position.y = -1.5 * EDIT_SCALE; grid.visible = false; scene.add(grid);
+
   clock = new THREE.Clock();
   const resize = () => {
     const w = host.clientWidth, h = host.clientHeight;
@@ -131,14 +135,24 @@ export function setCushionMode(on) {
   if (init.resize) init.resize();
 }
 
-export function setObject(spec) {
+export function setObject(spec, opt) {
   if (obj) { objH.remove(obj); disposeTree(obj); }
-  obj = buildModel(spec);
+  obj = buildModel(spec, opt);
   objH.add(obj);
 }
 
+export const getMode = () => mode;
+// 디자인 도구: 모형이 저절로 돌지 않고, 바닥 눈금이 보인다
+export function setEdit(on) {
+  on = !!on && mode === 'preview';
+  if (on !== editOn) objH.rotation.set(0, 0, 0);
+  editOn = on;
+  grid.visible = on; ground.visible = !on;
+  if (mode === 'preview') objH.scale.setScalar(on ? 1 : 1.3);
+}
 export function setMode(m, snap) {
   mode = m;
+  editOn = false; if (grid) grid.visible = false;
   boxG.visible = m !== 'preview';
   mcG.visible = cushionOn && m !== 'preview';
   cushion.visible = cushionOn && m !== 'preview';
@@ -192,7 +206,7 @@ function tick() {
     objH.scale.setScalar(0.25 + 0.9 * k);
     objH.rotation.y += dt * (0.6 + 5 * (1 - k));
   }
-  if (mode === 'preview') objH.rotation.y += dt * 0.6;
+  if (mode === 'preview' && !editOn) objH.rotation.y += dt * 0.6;
 
   // 진행자: 숨쉬듯 까딱, 말할 때 마이크 든 팔을 흔들고, 정답이면 폴짝
   if (mcG.visible) {

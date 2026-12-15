@@ -654,10 +654,69 @@ function normalize(g, size = 2) {
   return wrap;
 }
 
-// spec: {t:'cat', id} 목록에 있는 물건 / {t:'shape', s, c} 기본 도형 + 색
-export function buildModel(spec) {
+// ───────── 디자인 도구: 조각을 붙여 만드는 모형 ─────────
+// 조각 하나의 기본 크기는 1. 너비·높이·두께로 늘이고, 위치와 기울기를 정한다.
+const half = geo => { geo.scale(0.5, 0.5, 0.5); return geo; };
+export const PARTS = [
+  { id: 'sphere', name: '공', geo: () => sph(0.5, 40, 28) },
+  { id: 'box', name: '상자', geo: () => rbox(1, 1, 1, 0.06) },
+  { id: 'cylinder', name: '원기둥', geo: () => cyl(0.5, 0.5, 1, 40) },
+  { id: 'cone', name: '원뿔', geo: () => cone(0.5, 1, 40) },
+  { id: 'dome', name: '반구', geo: () => { const g = new THREE.SphereGeometry(0.5, 40, 16, 0, PI * 2, 0, PI / 2); g.translate(0, -0.25, 0); return g; } },
+  { id: 'torus', name: '도넛', geo: () => tor(0.36, 0.14) },
+  { id: 'stick', name: '막대', geo: () => new THREE.CapsuleGeometry(0.12, 0.76, 8, 20) },
+  { id: 'egg', name: '달걀꼴', geo: () => { const pts = []; for (let i = 0; i <= 24; i++) { const t = (i / 24) * PI; pts.push([Math.sin(t) * (0.38 + 0.05 * Math.cos(t)), -Math.cos(t) * 0.5]); } return lathe(pts); } },
+  { id: 'star', name: '별', geo: () => { const sh = new THREE.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.45 : 1, a = PI / 2 + i * PI / 5; sh[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); } sh.closePath(); return half(extrudeShape(sh, 0.35)); } },
+  { id: 'heart', name: '하트', geo: () => { const sh = new THREE.Shape(); sh.moveTo(0, -0.9); sh.bezierCurveTo(-1.6, 0.1, -0.9, 1.2, 0, 0.45); sh.bezierCurveTo(0.9, 1.2, 1.6, 0.1, 0, -0.9); return half(extrudeShape(sh, 0.4)); } },
+];
+export const MAX_PARTS = 40;
+const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v * 100) / 100)) : d; };
+export function cleanPart(p = {}) {
+  return {
+    s: PARTS.some(x => x.id === p.s) ? p.s : 'sphere',
+    c: /^#[0-9a-f]{6}$/i.test(p.c || '') ? p.c : '#fb8c00',
+    x: num(p.x, -1.5, 1.5, 0), y: num(p.y, -1.5, 1.5, 0), z: num(p.z, -1.5, 1.5, 0),
+    w: num(p.w, 0.1, 3, 1), h: num(p.h, 0.1, 3, 1), d: num(p.d, 0.1, 3, 1),
+    rx: num(p.rx, -180, 180, 0), ry: num(p.ry, -180, 180, 0), rz: num(p.rz, -180, 180, 0),
+  };
+}
+export const cleanParts = arr => (Array.isArray(arr) ? arr : []).slice(0, MAX_PARTS).map(cleanPart);
+const P = (s, c, x = 0, y = 0, z = 0, w = 1, h = 1, d = 1, rx = 0, ry = 0, rz = 0) => ({ s, c, x, y, z, w, h, d, rx, ry, rz });
+// 시작 틀: 비슷한 생김새를 골라 조각을 고쳐 쓴다
+export const TEMPLATES = [
+  { id: 'blank', name: '⚪ 빈 틀', p: [P('sphere', '#fb8c00')] },
+  { id: 'stack', name: '⛄ 쌓은 공', p: [P('sphere', '#fafafa', 0, -0.45, 0, 1.3, 1.3, 1.3), P('sphere', '#fafafa', 0, 0.55, 0, 0.9, 0.9, 0.9)] },
+  { id: 'pop', name: '🍭 막대와 공', p: [P('stick', '#fafafa', 0, -0.55, 0, 1, 1.5, 1), P('sphere', '#ec407a', 0, 0.6, 0, 1.1, 1.1, 1.1)] },
+  { id: 'ride', name: '🚗 탈것', p: [P('box', '#1e88e5', 0, 0, 0, 2.1, 0.7, 1), P('box', '#1e88e5', -0.1, 0.55, 0, 1.1, 0.5, 0.9),
+    ...[[-0.65, 0.5], [0.65, 0.5], [-0.65, -0.5], [0.65, -0.5]].map(([x, z]) => P('cylinder', '#37474f', x, -0.4, z, 0.55, 0.2, 0.55, 90))] },
+  { id: 'face', name: '🐻 동물 얼굴', p: [P('sphere', '#8d6e63', 0, 0, 0, 1.7, 1.6, 1.5), P('sphere', '#8d6e63', -0.65, 0.7, 0, 0.6, 0.6, 0.4), P('sphere', '#8d6e63', 0.65, 0.7, 0, 0.6, 0.6, 0.4),
+    P('sphere', '#37474f', -0.3, 0.15, 0.7, 0.16, 0.2, 0.16), P('sphere', '#37474f', 0.3, 0.15, 0.7, 0.16, 0.2, 0.16), P('sphere', '#fafafa', 0, -0.2, 0.65, 0.6, 0.45, 0.4), P('sphere', '#37474f', 0, -0.1, 0.85, 0.2, 0.15, 0.15)] },
+  { id: 'bottle', name: '🍾 병', p: [P('cylinder', '#43a047', 0, -0.3, 0, 0.9, 1.6, 0.9), P('cone', '#43a047', 0, 0.62, 0, 0.9, 0.35, 0.9), P('cylinder', '#43a047', 0, 0.85, 0, 0.35, 0.5, 0.35), P('cylinder', '#e53935', 0, 1.15, 0, 0.42, 0.16, 0.42)] },
+  { id: 'cap', name: '🍄 기둥과 지붕', p: [P('cylinder', '#fafafa', 0, -0.45, 0, 0.5, 1.2, 0.5), P('dome', '#e53935', 0, 0.35, 0, 1.9, 1.5, 1.9)] },
+  { id: 'house', name: '🏠 집', p: [P('box', '#fdd835', 0, -0.35, 0, 1.5, 1.1, 1.3), P('cone', '#e53935', 0, 0.62, 0, 2.1, 0.9, 2.1), P('box', '#8d6e63', 0, -0.6, 0.66, 0.35, 0.6, 0.05)] },
+  { id: 'tree', name: '🌳 나무', p: [P('cylinder', '#8d6e63', 0, -0.7, 0, 0.4, 1.2, 0.4), P('sphere', '#43a047', 0, 0.4, 0, 1.6, 1.5, 1.6)] },
+  { id: 'cup', name: '☕ 컵', p: [P('cylinder', '#1e88e5', 0, 0, 0, 1.1, 1.2, 1.1), P('torus', '#1e88e5', 0.62, 0, 0, 0.8, 0.8, 0.8), P('cylinder', '#8d6e63', 0, 0.56, 0, 0.95, 0.1, 0.95)] },
+];
+function buildParts(spec, sel) {
+  const g = new THREE.Group(), R = PI / 180;
+  cleanParts(spec.p).forEach((p, i) => {
+    const def = PARTS.find(x => x.id === p.s);
+    const m = new THREE.Mesh(def.geo(), mat(p.c, i === sel ? { emissive: '#7c4dff', emissiveIntensity: 0.4 } : {}));
+    m.position.set(p.x, p.y, p.z); m.scale.set(p.w, p.h, p.d); m.rotation.set(p.rx * R, p.ry * R, p.rz * R);
+    g.add(m);
+  });
+  return g;
+}
+export const EDIT_SCALE = 0.8;
+
+// spec: {t:'cat', id} 목록에 있는 물건 / {t:'shape', s, c} 기본 도형 + 색 / {t:'parts', p:[…]} 조각으로 디자인한 모형
+// opt.edit: 디자인 중에는 크기·자리를 맞추지 않고 작업 공간 그대로 보여 준다. opt.sel: 고른 조각 번호
+export function buildModel(spec, opt = {}) {
   let g;
-  if (spec && spec.t === 'cat' && B[spec.id]) g = B[spec.id]();
+  if (spec && spec.t === 'parts' && cleanParts(spec.p).length) {
+    g = buildParts(spec, opt.edit ? opt.sel : -1);
+    if (opt.edit) { g.scale.setScalar(EDIT_SCALE); const w = new THREE.Group(); w.add(g); return w; }
+  } else if (spec && spec.t === 'cat' && B[spec.id]) g = B[spec.id]();
   else {
     const sh = SHAPES.find(s => s.id === (spec && spec.s)) || SHAPES[0];
     const col = /^#[0-9a-f]{6}$/i.test((spec && spec.c) || '') ? spec.c : '#ff8a3d';

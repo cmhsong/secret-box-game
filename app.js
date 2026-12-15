@@ -1,6 +1,6 @@
 // 비밀상자 게임 — 화면과 놀이 규칙
 import { CATALOG, CATS } from './items.js';
-import { SHAPES, hasModel } from './models.js';
+import { SHAPES, hasModel, PARTS, TEMPLATES, MAX_PARTS, cleanPart, cleanParts } from './models.js';
 import * as stage from './scene.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -21,7 +21,7 @@ const COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#6c3fd1'
 
 // ───────── 물건 ─────────
 const catItem = c => ({ id: c.id, name: c.name, alias: c.alias || [], cat: c.cat, model: { t: 'cat', id: c.id }, f: (store.ov[c.id] || c.f).slice(), builtin: true });
-const customItem = c => ({ id: c.id, name: c.name, alias: (c.alias || []).slice(), cat: 'custom', model: { ...c.model }, f: c.f.slice() });
+const customItem = c => ({ id: c.id, name: c.name, alias: (c.alias || []).slice(), cat: 'custom', model: JSON.parse(JSON.stringify(c.model)), f: c.f.slice() });
 function findByName(name) {
   const n = norm(name);
   const c = CATALOG.find(c => [c.name, ...(c.alias || [])].some(a => norm(a) === n));
@@ -34,7 +34,7 @@ function persist(item) {
     const def = CATALOG.find(c => c.id === item.id).f;
     if (JSON.stringify(def) === JSON.stringify(item.f)) delete store.ov[item.id]; else store.ov[item.id] = item.f.slice();
   } else if (item.cat === 'custom') {
-    const rec = { id: item.id, name: item.name, alias: item.alias.slice(), model: { ...item.model }, f: item.f.slice() };
+    const rec = { id: item.id, name: item.name, alias: item.alias.slice(), model: JSON.parse(JSON.stringify(item.model)), f: item.f.slice() };
     const i = store.custom.findIndex(c => c.id === item.id);
     if (i >= 0) store.custom[i] = rec; else store.custom.push(rec);
   }
@@ -205,7 +205,15 @@ function autoHint(kind, name) {
 function renderMake() {
   stage.setCushionMode(false);
   const it = mk && mk.item;
-  if (it) { stage.setObject(it.model); stage.setMode('preview'); bubble(''); }
+  const tab = it && !it.builtin ? (mk.tab || (it.model.t === 'cat' ? 'cat' : it.model.t === 'parts' ? 'parts' : 'shape')) : '';
+  const edit = tab === 'parts' && it.model.t === 'parts';
+  if (it) {
+    if (edit) mk.sel = Math.min(Math.max(mk.sel || 0, 0), it.model.p.length - 1);
+    stage.setObject(it.model, { edit, sel: mk.sel });
+    if (stage.getMode() !== 'preview') stage.setMode('preview');
+    stage.setEdit(edit);
+    bubble('');
+  }
   else { stage.setMode('box'); bubble('어떤 물건을 넣을까요?'); }
   const names = CATALOG.map(c => `<option value="${esc(c.name)}">`).join('');
   let h = `
@@ -225,14 +233,19 @@ function renderMake() {
     if (it.builtin) h += `<p class="mini">‘${esc(it.name)}’ 모형을 왼쪽에 만들었어요. 끌어서 돌려 볼 수 있어요.</p>`;
     else {
       const simId = it.model.t === 'cat' ? it.model.id : '';
-      h += `<p class="mini">‘${esc(it.name)}’${hasJong(it.name) ? '은' : '는'} 준비된 모형이 없어요. 닮은 모양과 색을 골라 만들어요.</p>
+      h += `<p class="mini">‘${esc(it.name)}’${hasJong(it.name) ? '은' : '는'} 준비된 모형이 없어요. 세 가지 방법 중 하나로 만들어요.</p>
+        ${seg('mk-tab', tab, [['shape', '🔵 모양 하나 고르기'], ['parts', '🧩 직접 디자인하기'], ['cat', '📦 닮은 물건 빌리기']])}`;
+      if (tab === 'shape') h += `
         <div class="label">모양</div>
         <div class="shapes">${SHAPES.map(s => `<button class="chip" data-act="mk-shape" data-v="${s.id}" aria-pressed="${it.model.t === 'shape' && it.model.s === s.id}">${s.name}</button>`).join('')}</div>
         <div class="label">색깔</div>
-        <div class="swatches">${COLORS.map(c => `<button data-act="mk-color" data-v="${c}" style="background:${c}" aria-label="색 ${c}" aria-pressed="${it.model.t === 'shape' && it.model.c === c}"></button>`).join('')}</div>
-        <div class="label">또는 닮은 물건의 모형 빌려 쓰기</div>
-        <select id="mksim"><option value="">— 고르지 않음 —</option>${CATALOG.map(c => `<option value="${c.id}" ${simId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        <div class="label">정답으로 인정할 다른 이름 (쉼표로 나누어 써요)</div>
+        <div class="swatches">${COLORS.map(c => `<button data-act="mk-color" data-v="${c}" style="background:${c}" aria-label="색 ${c}" aria-pressed="${it.model.t === 'shape' && it.model.c === c}"></button>`).join('')}</div>`;
+      else if (tab === 'cat') h += `
+        <div class="label">닮은 물건을 고르면 그 모형을 그대로 써요</div>
+        <select id="mksim"><option value="">— 골라 주세요 —</option>${CATALOG.map(c => `<option value="${c.id}" ${simId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+      else h += designerHTML(it);
+      h += `
+        <div class="label">정답으로 인정할 다른 이름 <span class="mini">쉼표로 나누어 써요</span></div>
         <input type="text" id="mkalias" maxlength="60" value="${esc(it.alias.join(', '))}" placeholder="예) 발리볼">`;
     }
     h += `</div>
@@ -257,6 +270,48 @@ function renderMake() {
   }
   panel.innerHTML = h;
 }
+
+// 디자인 도구: 조각을 붙여 3차원 모형을 만든다
+const partName = p => (PARTS.find(x => x.id === p.s) || PARTS[0]).name;
+const SLIDERS = [
+  ['크기', [['w', '너비', 0.1, 3, 0.05], ['h', '높이', 0.1, 3, 0.05], ['d', '두께', 0.1, 3, 0.05]]],
+  ['자리', [['x', '왼쪽 ↔ 오른쪽', -1.5, 1.5, 0.05], ['y', '아래 ↔ 위', -1.5, 1.5, 0.05], ['z', '뒤 ↔ 앞', -1.5, 1.5, 0.05]]],
+  ['기울기', [['rz', '옆으로 기울이기', -180, 180, 5], ['rx', '앞뒤로 눕히기', -180, 180, 5], ['ry', '빙글 돌리기', -180, 180, 5]]],
+];
+const fmtVal = (k, v) => (k[0] === 'r' ? `${v}°` : Number(v).toFixed(2));
+function designerHTML(it) {
+  const ps = it.model.p, sel = mk.sel, p = ps[sel];
+  return `
+    <div class="dz">
+      <div class="dz-h"><b>①</b> 틀 고르기 <span class="mini">비슷한 생김새에서 시작해요 (지금 조각은 바뀌어요)</span></div>
+      <div class="row">${TEMPLATES.map(t => `<button class="chip" data-act="pt-tpl" data-v="${t.id}">${t.name}</button>`).join('')}</div>
+
+      <div class="dz-h"><b>②</b> 조각 붙이기 <span class="mini">${ps.length} / ${MAX_PARTS}개</span></div>
+      <div class="row">${PARTS.map(s => `<button class="chip add" data-act="pt-add" data-v="${s.id}" ${ps.length >= MAX_PARTS ? 'disabled' : ''}>＋ ${s.name}</button>`).join('')}</div>
+
+      <div class="dz-h"><b>③</b> 조각 다듬기 <span class="mini">고칠 조각을 눌러요 (보라색으로 빛나요)</span></div>
+      <div class="row">${ps.map((q, i) => `<button class="chip pchip" data-act="pt-sel" data-v="${i}" aria-pressed="${i === sel}"><i style="background:${q.c}"></i>${i + 1} ${partName(q)}</button>`).join('')}</div>
+      <div class="pedit">
+        <div class="row" style="justify-content:space-between">
+          <b class="pe-t">${sel + 1}번 ${partName(p)}</b>
+          <span class="row">
+            <button class="btn ghost sm" data-act="pt-scale" data-v="0.9" aria-label="전체 작게">－ 작게</button>
+            <button class="btn ghost sm" data-act="pt-scale" data-v="1.1" aria-label="전체 크게">＋ 크게</button>
+            <button class="btn ghost sm" data-act="pt-dup" ${ps.length >= MAX_PARTS ? 'disabled' : ''}>복사</button>
+            <button class="btn no sm" data-act="pt-del" ${ps.length > 1 ? '' : 'disabled'}>지우기</button>
+          </span>
+        </div>
+        <div class="label">색깔</div>
+        <div class="swatches">${COLORS.map(c => `<button data-act="pt-color" data-v="${c}" style="background:${c}" aria-label="색 ${c}" aria-pressed="${p.c === c}"></button>`).join('')}
+          <label class="pick" title="다른 색"><input type="color" id="ptcolor" value="${p.c}" aria-label="다른 색 고르기">🎨</label></div>
+        ${SLIDERS.map(([g, rows]) => `<div class="label">${g}</div>${rows.map(([k, l, lo, hi, st]) => `<label class="sl"><span>${l}</span>
+          <input type="range" data-pk="${k}" min="${lo}" max="${hi}" step="${st}" value="${p[k]}"><output>${fmtVal(k, p[k])}</output></label>`).join('')}`).join('')}
+        <button class="btn ghost sm" data-act="pt-reset" style="margin-top:8px">이 조각 처음 모양으로</button>
+      </div>
+      <p class="mini" style="margin:8px 0 0">왼쪽 화면을 끌면 여러 방향에서 볼 수 있어요. 바닥 눈금 한 칸은 0.5예요. 게임에서는 크기가 알맞게 맞춰져요.</p>
+    </div>`;
+}
+function partsChanged() { persist(mk.item); keepScroll(); }
 
 function renderPlay() {
   const c = cur;
@@ -572,7 +627,7 @@ function readShared() {
     const f = (Array.isArray(d.f) ? d.f : []).map(x => str(x, 100)).filter(Boolean).slice(0, 30);
     if (!name || !f.length) return null;
     const mm = d.m || {};
-    const model = mm.t === 'cat' && hasModel(mm.id) ? { t: 'cat', id: mm.id }
+    const model = mm.t === 'parts' && cleanParts(mm.p).length ? { t: 'parts', p: cleanParts(mm.p) } : mm.t === 'cat' && hasModel(mm.id) ? { t: 'cat', id: mm.id }
       : { t: 'shape', s: SHAPES.some(s => s.id === mm.s) ? mm.s : 'sphere', c: /^#[0-9a-f]{6}$/i.test(mm.c || '') ? mm.c : '#fb8c00' };
     return { id: 'shared', name, alias: (Array.isArray(d.a) ? d.a : []).map(x => str(x, 20)).filter(Boolean).slice(0, 10), cat: 'shared', model, f };
   } catch { return null; }
@@ -616,6 +671,24 @@ const ACT = {
   'shared-start'() { startPlay({ ...shared, f: shared.f.slice() }, 'shared'); },
   'mk-build'() { mkBuild($('#mkname').value); },
   'mk-load'(v) { mkBuild(v); },
+  'mk-tab'(v) {
+    const it = mk.item;
+    mk.tab = v;
+    if (v === 'parts' && it.model.t !== 'parts') { it.model = { t: 'parts', p: cleanParts(TEMPLATES[0].p) }; mk.sel = 0; persistIfSaved(it); }
+    if (v === 'shape' && it.model.t !== 'shape') { it.model = { t: 'shape', s: 'sphere', c: '#fb8c00' }; persistIfSaved(it); }
+    keepScroll();
+  },
+  'pt-tpl'(v) { const t = TEMPLATES.find(t => t.id === v); if (!t) return; mk.item.model = { t: 'parts', p: cleanParts(t.p) }; mk.sel = 0; partsChanged(); },
+  'pt-add'(v) {
+    const ps = mk.item.model.p; if (ps.length >= MAX_PARTS) return;
+    ps.push(cleanPart({ s: v, c: ps[mk.sel] ? ps[mk.sel].c : '#fb8c00' })); mk.sel = ps.length - 1; partsChanged();
+  },
+  'pt-sel'(v) { mk.sel = +v; keepScroll(); },
+  'pt-dup'() { const ps = mk.item.model.p; if (ps.length >= MAX_PARTS) return; ps.push(cleanPart({ ...ps[mk.sel], x: ps[mk.sel].x + 0.3 })); mk.sel = ps.length - 1; partsChanged(); },
+  'pt-del'() { const ps = mk.item.model.p; if (ps.length <= 1) return; ps.splice(mk.sel, 1); mk.sel = Math.max(0, mk.sel - 1); partsChanged(); },
+  'pt-color'(v) { mk.item.model.p[mk.sel].c = v; partsChanged(); },
+  'pt-scale'(v) { const ps = mk.item.model.p, p = ps[mk.sel]; ps[mk.sel] = cleanPart({ ...p, w: p.w * v, h: p.h * v, d: p.d * v }); partsChanged(); },
+  'pt-reset'() { const ps = mk.item.model.p, p = ps[mk.sel]; ps[mk.sel] = cleanPart({ s: p.s, c: p.c }); partsChanged(); },
   'mk-shape'(v) { const it = mk.item; it.model = { t: 'shape', s: v, c: it.model.c || '#fb8c00' }; persistIfSaved(it); render(); },
   'mk-color'(v) { const it = mk.item; it.model = { t: 'shape', s: it.model.s || 'sphere', c: v }; persistIfSaved(it); render(); },
   'f-up'(_, el) { const f = mk.item.f, i = +el.dataset.i; [f[i - 1], f[i]] = [f[i], f[i - 1]]; persist(mk.item); keepScroll(); },
@@ -640,10 +713,20 @@ document.addEventListener('click', e => {
   if (fn) fn(el.dataset.v, el);
 });
 document.addEventListener('toggle', e => { if (e.target.id === 'opts') { S.optOpen = e.target.open; save(); } }, true);
+document.addEventListener('input', e => {
+  const t = e.target, k = t.dataset && t.dataset.pk;
+  if (!mk || !mk.item || mk.item.model.t !== 'parts') return;
+  const p = mk.item.model.p[mk.sel];
+  if (k) { p[k] = +t.value; t.nextElementSibling.textContent = fmtVal(k, p[k]); }
+  else if (t.id === 'ptcolor') p.c = t.value;
+  else return;
+  stage.setObject(mk.item.model, { edit: true, sel: mk.sel });
+});
 document.addEventListener('change', e => {
   const t = e.target;
+  if (mk && mk.item && ((t.dataset && t.dataset.pk) || t.id === 'ptcolor')) { persistIfSaved(mk.item); if (t.id === 'ptcolor') keepScroll(); return; }
   if (t.id === 'team0' || t.id === 'team1') { S.teams[+t.id.slice(4)] = t.value.trim().slice(0, 8) || (t.id === 'team0' ? '청팀' : '홍팀'); save(); renderScore(); }
-  if (t.id === 'mksim' && mk) { const it = mk.item; it.model = t.value ? { t: 'cat', id: t.value } : { t: 'shape', s: 'sphere', c: '#fb8c00' }; persistIfSaved(it); keepScroll(); }
+  if (t.id === 'mksim' && mk) { const it = mk.item; it.model = t.value ? { t: 'cat', id: t.value } : { t: 'shape', s: 'sphere', c: '#fb8c00' }; mk.tab = 'cat'; persistIfSaved(it); keepScroll(); }
   if (t.id === 'mkalias' && mk) { mk.item.alias = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean).slice(0, 10); persistIfSaved(mk.item); }
 });
 document.addEventListener('keydown', e => {
