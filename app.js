@@ -1,6 +1,6 @@
 // 비밀상자 게임 — 화면과 놀이 규칙
 import { CATALOG, CATS } from './items.js';
-import { SHAPES, hasModel, PARTS, TEMPLATES, MAX_PARTS, cleanPart, cleanParts } from './models.js';
+import { SHAPES, hasModel, PARTS, TEMPLATES, MAX_PARTS, cleanPart, cleanParts, PHOTO_FORMS } from './models.js';
 import * as stage from './scene.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -15,7 +15,7 @@ const KEY = 'secretbox.v1';
 let store = { ov: {}, custom: [], set: {} };
 try { store = Object.assign(store, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* 처음 */ }
 const S = store.set = Object.assign({ voice: true, max: 10, mode: 'say', game: 'solo', cats: ['all'], teams: ['청팀', '홍팀'] }, store.set);
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* 저장 못 해도 놀이는 계속 */ } };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); return true; } catch { return false; /* 저장 못 해도 놀이는 계속 */ } };
 
 const COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#6c3fd1', '#ec407a', '#8d6e63', '#fafafa', '#37474f'];
 
@@ -206,7 +206,7 @@ function autoHint(kind, name) {
 function renderMake() {
   stage.setCushionMode(false);
   const it = mk && mk.item;
-  const tab = it && !it.builtin ? (mk.tab || (it.model.t === 'cat' ? 'cat' : it.model.t === 'parts' ? 'parts' : 'shape')) : '';
+  const tab = it && !it.builtin ? (mk.tab || (it.model.t === 'cat' ? 'cat' : it.model.t === 'parts' ? 'parts' : it.model.t === 'photo' ? 'photo' : 'shape')) : '';
   const edit = tab === 'parts' && it.model.t === 'parts';
   if (it) {
     if (edit) mk.sel = Math.min(Math.max(mk.sel || 0, 0), it.model.p.length - 1);
@@ -234,8 +234,8 @@ function renderMake() {
     if (it.builtin) h += `<p class="mini">‘${esc(it.name)}’ 모형을 왼쪽에 만들었어요. 끌어서 돌려 볼 수 있어요.</p>`;
     else {
       const simId = it.model.t === 'cat' ? it.model.id : '';
-      h += `<p class="mini">‘${esc(it.name)}’${hasJong(it.name) ? '은' : '는'} 준비된 모형이 없어요. 세 가지 방법 중 하나로 만들어요.</p>
-        ${seg('mk-tab', tab, [['shape', '🔵 모양 하나 고르기'], ['parts', '🧩 직접 디자인하기'], ['cat', '📦 닮은 물건 빌리기']])}`;
+      h += `<p class="mini">‘${esc(it.name)}’${hasJong(it.name) ? '은' : '는'} 준비된 모형이 없어요. 네 가지 방법 중 하나로 만들어요.</p>
+        ${seg('mk-tab', tab, [['shape', '🔵 모양 하나 고르기'], ['parts', '🧩 직접 디자인하기'], ['photo', '📷 사진으로 만들기'], ['cat', '📦 닮은 물건 빌리기']])}`;
       if (tab === 'shape') h += `
         <div class="label">모양</div>
         <div class="shapes">${SHAPES.map(s => `<button class="chip" data-act="mk-shape" data-v="${s.id}" aria-pressed="${it.model.t === 'shape' && it.model.s === s.id}">${s.name}</button>`).join('')}</div>
@@ -244,6 +244,7 @@ function renderMake() {
       else if (tab === 'cat') h += `
         <div class="label">닮은 물건을 고르면 그 모형을 그대로 써요</div>
         <select id="mksim"><option value="">— 골라 주세요 —</option>${CATALOG.map(c => `<option value="${c.id}" ${simId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+      else if (tab === 'photo') h += photoHTML(it);
       else h += designerHTML(it);
       h += `
         <div class="label">정답으로 인정할 다른 이름 <span class="mini">쉼표로 나누어 써요</span></div>
@@ -312,6 +313,86 @@ function designerHTML(it) {
       <p class="mini" style="margin:8px 0 0">왼쪽 화면을 끌면 여러 방향에서 볼 수 있어요. 바닥 눈금 한 칸은 0.5예요. 게임에서는 크기가 알맞게 맞춰져요.</p>
     </div>`;
 }
+// 사진으로 만들기: 구글에서 무료 사진을 찾아 복사·붙여넣기 하면 3차원 모형이 된다
+function photoHTML(it) {
+  const has = it.model.t === 'photo', q = encodeURIComponent(it.name);
+  return `
+    <div class="dz">
+      <div class="dz-h"><b>①</b> 무료 사진 찾기</div>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.google.com/search?tbm=isch&tbs=sur:cl&q=${q}">🔍 구글에서 ‘${esc(it.name)}’ 무료 사진 찾기</a>
+      <p class="mini" style="margin:8px 0 0">새 창에 <b>크리에이티브 커먼즈 라이선스</b>(자유 이용) 사진만 나와요. 마음에 드는 사진을 눌러 크게 본 다음,
+      <b>마우스 오른쪽 버튼 → 이미지 복사</b>를 하세요. 물건 하나가 <b>하얀 배경</b>에 있는 사진이 가장 잘 나와요.</p>
+
+      <div class="dz-h"><b>②</b> 사진 넣기</div>
+      <label class="drop" id="drop"><input type="file" id="photofile" accept="image/*" hidden>
+        <span class="big">📋 이 화면에서 <kbd>Ctrl</kbd> + <kbd>V</kbd></span>
+        <span>또는 여기를 눌러 파일 고르기 · 사진을 끌어다 놓기</span></label>
+      <div class="row" style="margin-top:8px"><button class="btn ghost sm" data-act="ph-paste">📋 복사한 사진 붙여넣기</button>
+        <span class="mini" id="phMsg" aria-live="polite"></span></div>
+      ${has ? `
+      <div class="dz-h"><b>③</b> 다듬기</div>
+      <div class="row" style="align-items:flex-start">
+        <img class="thumb" src="${it.model.img}" alt="넣은 사진">
+        <div class="grow">
+          ${mk.raw ? `<div class="label" style="margin-top:0">배경</div>${seg('ph-cut', it.model.cut ? 1 : 0, [[1, '✂️ 배경 지우기'], [0, '🖼️ 그대로 두기']])}` : ''}
+          <div class="label">모양</div>
+          ${seg('ph-form', it.model.form || 'stand', PHOTO_FORMS)}
+        </div>
+      </div>` : ''}
+      <p class="mini" style="margin:10px 0 0">사진은 작게 줄여서 이 기기에만 저장해요. 사진으로 만든 문제는 링크로 보낼 수 없어요.
+      직접 찍은 사진도 넣을 수 있어요. 사람 얼굴이 나온 사진이나 사용이 허락되지 않은 사진은 쓰지 마세요.</p>
+    </div>`;
+}
+const loadImage = blob => new Promise((ok, no) => { const u = URL.createObjectURL(blob), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error('image')); }; im.src = u; });
+// 가장자리와 이어진 배경색을 투명하게 만들고, 남은 부분만 잘라 낸다
+function removeBg(src) {
+  const w = src.width, h = src.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  const im = x.getImageData(0, 0, w, h), d = im.data;
+  const corners = [0, w - 1, (h - 1) * w, h * w - 1].map(i => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3]]);
+  const ref = [0, 1, 2].map(k => corners.reduce((a, p) => a + p[k], 0) / 4);
+  const near = i => d[i * 4 + 3] < 20 || Math.abs(d[i * 4] - ref[0]) + Math.abs(d[i * 4 + 1] - ref[1]) + Math.abs(d[i * 4 + 2] - ref[2]) < 84;
+  const seen = new Uint8Array(w * h), stack = [];
+  const push = i => { if (!seen[i] && near(i)) { seen[i] = 1; stack.push(i); } };
+  for (let i = 0; i < w; i++) { push(i); push((h - 1) * w + i); }
+  for (let j = 0; j < h; j++) { push(j * w); push(j * w + w - 1); }
+  let removed = 0;
+  while (stack.length) {
+    const i = stack.pop(), px = i % w, py = (i - px) / w;
+    d[i * 4 + 3] = 0; removed++;
+    if (px > 0) push(i - 1); if (px < w - 1) push(i + 1); if (py > 0) push(i - w); if (py < h - 1) push(i + w);
+  }
+  if (removed < w * h * 0.04 || removed > w * h * 0.97) return null;   // 지울 배경이 없거나 다 지워지면 그대로 둔다
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (d[(j * w + i) * 4 + 3] > 0) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+  x.putImageData(im, 0, 0);
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return o;
+}
+async function usePhoto(blob) {
+  const msg = $('#phMsg');
+  try {
+    if (!blob || !/^image\//.test(blob.type)) throw new Error('type');
+    const im = await loadImage(blob), k = Math.min(1, 320 / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    mk.raw = c;
+    applyPhoto(true);
+  } catch { if (msg) msg.textContent = '사진을 읽지 못했어요. 다른 사진으로 해 보세요.'; }
+}
+function applyPhoto(wantCut) {
+  const it = mk.item, prev = it.model.t === 'photo' ? it.model : {};
+  const cutC = wantCut ? removeBg(mk.raw) : null, c = cutC || mk.raw;
+  const img = c.toDataURL(cutC ? 'image/webp' : 'image/jpeg', 0.85);
+  it.model = { t: 'photo', img, a: Math.round(c.width / c.height * 100) / 100, form: prev.form || 'stand', cut: !!cutC };
+  mk.tab = 'photo';
+  const ok = (persist(it), save());
+  keepScroll();
+  const msg = $('#phMsg');
+  if (msg) msg.textContent = !ok ? '저장 공간이 부족해 이 기기에 저장하지 못했어요. 지금 바로 게임은 할 수 있어요.' : wantCut && !cutC ? '배경을 구분하기 어려워 사진을 그대로 썼어요.' : '사진을 넣었어요!';
+}
+
 function partsChanged() { persist(mk.item); keepScroll(); }
 
 function renderPlay() {
@@ -673,6 +754,16 @@ const ACT = {
   'shared-start'() { startPlay({ ...shared, f: shared.f.slice() }, 'shared'); },
   'mk-build'() { mkBuild($('#mkname').value); },
   'mk-load'(v) { mkBuild(v); },
+  async 'ph-paste'() {
+    const msg = $('#phMsg');
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) { const t = it.types.find(t => t.startsWith('image/')); if (t) return usePhoto(await it.getType(t)); }
+      msg.textContent = '복사된 사진이 없어요. 사진에서 오른쪽 버튼 → 이미지 복사를 해 주세요.';
+    } catch { msg.textContent = '여기서는 버튼으로 붙여넣을 수 없어요. Ctrl+V를 눌러 주세요.'; }
+  },
+  'ph-cut'(v) { if (mk.raw) applyPhoto(v === '1'); },
+  'ph-form'(v) { const it = mk.item; if (it.model.t !== 'photo') return; it.model.form = v; persist(it); keepScroll(); },
   'mk-tab'(v) {
     const it = mk.item;
     mk.tab = v;
@@ -700,7 +791,9 @@ const ACT = {
   'mk-start'() { persist(mk.item); const it = mk.item; startPlay({ ...it, f: it.f.slice() }, 'make'); },
   'mk-del'() { store.custom = store.custom.filter(c => c.id !== mk.item.id); save(); mk = null; render(); },
   async 'mk-link'() {
-    const url = shareLink(mk.item), msg = $('#mkMsg');
+    const msg = $('#mkMsg');
+    if (mk.item.model.t === 'photo') { msg.textContent = '사진으로 만든 모형은 링크로 보낼 수 없어요. 이 기기에서 바로 게임을 시작해 주세요.'; return; }
+    const url = shareLink(mk.item);
     try { await navigator.clipboard.writeText(url); msg.textContent = '링크를 복사했어요. 친구에게 보내면 이 문제를 바로 풀 수 있어요.'; }
     catch { msg.innerHTML = `아래 주소를 복사해 보내세요.<br><input type="text" readonly value="${esc(url)}" onfocus="this.select()">`; }
   },
@@ -715,6 +808,19 @@ document.addEventListener('click', e => {
   if (fn) fn(el.dataset.v, el);
 });
 document.addEventListener('toggle', e => { if (e.target.id === 'opts') { S.optOpen = e.target.open; save(); } }, true);
+const photoTabOpen = () => view === 'make' && mk && mk.item && !mk.item.builtin && !!$('#drop');
+document.addEventListener('paste', e => {
+  if (!photoTabOpen()) return;
+  const f = Array.from((e.clipboardData && e.clipboardData.files) || []).find(f => f.type.startsWith('image/'));
+  if (f) { e.preventDefault(); usePhoto(f); }
+});
+document.addEventListener('dragover', e => { if (photoTabOpen()) e.preventDefault(); });
+document.addEventListener('drop', e => {
+  if (!photoTabOpen()) return;
+  e.preventDefault();
+  const f = Array.from((e.dataTransfer && e.dataTransfer.files) || []).find(f => f.type.startsWith('image/'));
+  if (f) usePhoto(f); else { const m = $('#phMsg'); if (m) m.textContent = '사진 파일을 놓아 주세요. 안 되면 이미지 복사 → Ctrl+V 로 해 보세요.'; }
+});
 document.addEventListener('input', e => {
   const t = e.target, k = t.dataset && t.dataset.pk;
   if (!mk || !mk.item || mk.item.model.t !== 'parts') return;
@@ -726,6 +832,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'photofile') { if (t.files && t.files[0]) usePhoto(t.files[0]); return; }
   if (mk && mk.item && ((t.dataset && t.dataset.pk) || t.id === 'ptcolor')) { persistIfSaved(mk.item); if (t.id === 'ptcolor') keepScroll(); return; }
   if (t.id === 'team0' || t.id === 'team1') { S.teams[+t.id.slice(4)] = t.value.trim().slice(0, 8) || (t.id === 'team0' ? '청팀' : '홍팀'); save(); renderScore(); stage.setTeams(S.teams); }
   if (t.id === 'mksim' && mk) { const it = mk.item; it.model = t.value ? { t: 'cat', id: t.value } : { t: 'shape', s: 'sphere', c: '#fb8c00' }; mk.tab = 'cat'; persistIfSaved(it); keepScroll(); }

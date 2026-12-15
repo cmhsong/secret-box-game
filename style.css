@@ -180,3 +180,11 @@ kbd { font: 600 13px 'Noto Sans KR', sans-serif; background: #f1ecfb; border: 1p
 
 /* 좁은 화면: 3D 자리와 방석이 차례를 보여 주므로 차례 표시는 숨긴다 */
 @media (max-width: 860px) { .teamflag { display: none; } .buzz .btn { font-size: 20px; } }
+
+/* ── 사진으로 만들기 ── */
+.drop { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 18px 12px; border: 2px dashed var(--pri); border-radius: 14px; background: #fff; cursor: pointer; color: var(--sub); font-size: 14px; }
+.drop:hover { background: #f6f1ff; }
+.drop .big { font-family: 'Jua', sans-serif; font-size: 20px; color: var(--pri-d); }
+.thumb { width: 96px; height: 96px; object-fit: contain; border-radius: 12px; border: 1px solid var(--line); flex: none;
+  background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+a.btn { display: inline-block; text-decoration: none; text-align: center; }

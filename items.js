@@ -1,10 +1,15 @@
+import { MORE } from './items2.js';
+
 // 비밀상자에 들어가는 물건 목록.
 // f: 특징 10개. 앞쪽은 어려운(넓은) 특징, 뒤로 갈수록 쉬운(결정적인) 특징.
 export const CATS = [
   { id: 'food', name: '음식', icon: '🍎' },
   { id: 'school', name: '학용품', icon: '✏️' },
   { id: 'life', name: '생활용품', icon: '🏠' },
-  { id: 'play', name: '놀이', icon: '⚽' },
+  { id: 'wear', name: '옷·꾸미기', icon: '🧦' },
+  { id: 'play', name: '놀이·악기', icon: '⚽' },
+  { id: 'ride', name: '탈것', icon: '🚌' },
+  { id: 'animal', name: '동물', icon: '🐰' },
   { id: 'nature', name: '자연·건물', icon: '🌳' },
 ];
 
@@ -67,7 +72,7 @@ export const CATALOG = [
     '알을 하나씩 떼어서 먹어요.',
     '맛이 달콤하고 즙이 많아요.',
     '주스나 잼으로도 만들어요.',
-    '말리면 건포도가 돼요.',
+    '말려서 먹기도 해요.',
     '보라색 알이 주렁주렁 달린 과일이에요.',
   ] },
   { id: 'strawberry', name: '딸기', cat: 'food', alias: [], f: [
@@ -436,7 +441,7 @@ export const CATALOG = [
     '보드게임을 할 때 써요.',
     '던져서 나온 수만큼 말을 움직여요.',
   ] },
-  { id: 'car', name: '자동차', cat: 'play', alias: ['차', '승용차', '장난감 자동차'], f: [
+  { id: 'car', name: '자동차', cat: 'ride', alias: ['차', '승용차', '장난감 자동차'], f: [
     '탈것이에요.',
     '길에서 많이 볼 수 있어요.',
     '쇠로 만들어요.',
@@ -472,7 +477,7 @@ export const CATALOG = [
     '둥둥 소리가 나요.',
     '채로 두드려서 소리를 내요.',
   ] },
-  { id: 'rocket', name: '로켓', cat: 'play', alias: ['우주선', '로케트'], f: [
+  { id: 'rocket', name: '로켓', cat: 'ride', alias: ['우주선', '로케트'], f: [
     '탈것이에요.',
     '아주 커요.',
     '쇠로 만들어요.',
@@ -547,3 +552,5 @@ export const CATALOG = [
     '가족이 함께 사는 곳이에요.',
   ] },
 ];
+
+CATALOG.push(...MORE);

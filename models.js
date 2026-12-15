@@ -1,62 +1,9 @@
 // 물건 이름 → 3차원 모형. three.js 기본 도형을 조립해서 만든다.
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
+import { PI, mat, METAL, add, sph, dome, box, rbox, cyl, cone, tor, lathe, ring, tilt, canvasTex, rng, B } from './kit.js';
+import './models2.js';
+import './models3.js';
 
-const PI = Math.PI;
-
-function mat(color, o = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0, ...o });
-}
-const METAL = { metalness: 0.75, roughness: 0.3 };
-
-// g에 메시를 하나 붙인다. p 위치, r 회전, s 크기, o 재질 옵션
-function add(g, geo, color, p, r, s, o) {
-  const m = new THREE.Mesh(geo, color && color.isMaterial ? color : mat(color, o));
-  if (p) m.position.set(p[0], p[1], p[2]);
-  if (r) m.rotation.set(r[0], r[1], r[2]);
-  if (s) Array.isArray(s) ? m.scale.set(s[0], s[1], s[2]) : m.scale.setScalar(s);
-  g.add(m);
-  return m;
-}
-const sph = (r = 1, w = 32, h = 24) => new THREE.SphereGeometry(r, w, h);
-const dome = (r = 1, w = 32) => new THREE.SphereGeometry(r, w, 16, 0, PI * 2, 0, PI / 2);
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const rbox = (w, h, d, r = 0.08) => new RoundedBoxGeometry(w, h, d, 4, r);
-const cyl = (rt, rb, h, seg = 32, open = false) => new THREE.CylinderGeometry(rt, rb, h, seg, 1, open);
-const cone = (r, h, seg = 32) => new THREE.ConeGeometry(r, h, seg);
-const tor = (R, r, arc = PI * 2) => new THREE.TorusGeometry(R, r, 16, 48, arc);
-const lathe = (pts, seg = 40) => new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(p[0], p[1])), seg);
-
-// y축 둘레로 n개를 빙 둘러 놓는다
-function ring(g, n, fn, offset = 0) {
-  for (let i = 0; i < n; i++) {
-    const h = new THREE.Group();
-    h.rotation.y = offset + (i / n) * PI * 2;
-    fn(h, i);
-    g.add(h);
-  }
-}
-function tilt(g, x = 0, y = 0, z = 0) {
-  const o = new THREE.Group();
-  g.rotation.set(x, y, z);
-  o.add(g);
-  return o;
-}
-function canvasTex(w, h, draw) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-// 늘 같은 모양이 나오도록 하는 난수
-function rng(seed) {
-  let s = seed;
-  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
-}
-
-const B = {};
 
 B.apple = () => {
   const g = new THREE.Group();
@@ -711,8 +658,47 @@ export const EDIT_SCALE = 0.8;
 
 // spec: {t:'cat', id} 목록에 있는 물건 / {t:'shape', s, c} 기본 도형 + 색 / {t:'parts', p:[…]} 조각으로 디자인한 모형
 // opt.edit: 디자인 중에는 크기·자리를 맞추지 않고 작업 공간 그대로 보여 준다. opt.sel: 고른 조각 번호
+// ───────── 사진으로 만든 모형 ─────────
+// spec: {t:'photo', img:데이터주소, a:가로÷세로, form:'stand'|'cube'|'ball'|'can', cut:배경을 지웠는지}
+export const PHOTO_FORMS = [['stand', '🖼️ 세움판'], ['cube', '📦 상자에 붙이기'], ['ball', '⚽ 공에 입히기'], ['can', '🥫 원통에 두르기']];
+function buildPhoto(spec) {
+  const g = new THREE.Group();
+  const img = new Image(), tex = new THREE.Texture(img);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  img.onload = () => { tex.needsUpdate = true; };
+  img.src = spec.img;
+  const pm = (o = {}) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, ...o });
+  const plain = c => mat(c, { roughness: 0.6 });
+  const form = PHOTO_FORMS.some(f => f[0] === spec.form) ? spec.form : 'stand';
+  if (form === 'ball') add(g, sph(1, 48, 32), pm(), null, [0, -PI / 2, 0]);
+  else if (form === 'can') {
+    const m = new THREE.Mesh(cyl(0.72, 0.72, 1.7, 48), [pm(), plain('#cfd8dc'), plain('#cfd8dc')]);
+    m.rotation.y = -PI / 2; g.add(m);
+    return tilt(g, 0.15, 0, 0);
+  } else if (form === 'cube') {
+    add(g, box(1.5, 1.5, 1.5), pm());
+    return tilt(g, 0.35, 0.6, 0);
+  } else {
+    const a = Math.min(3, Math.max(0.33, Number(spec.a) || 1));
+    const w = a >= 1 ? 2 : 2 * a, h = a >= 1 ? 2 / a : 2;
+    if (spec.cut) {
+      // 배경을 지운 사진: 여러 장을 겹쳐 두께가 있는 오려 낸 모양으로
+      for (let i = -3; i <= 3; i++) add(g, new THREE.PlaneGeometry(w, h), pm({ alphaTest: 0.5, side: THREE.DoubleSide }), [0, 0, i * 0.018]);
+    } else {
+      const edge = plain('#ffffff');
+      g.add(new THREE.Mesh(box(w, h, 0.08), [edge, edge, edge, edge, pm(), pm()]));
+      const fr = plain('#ffc93c');
+      [[0, h / 2 + 0.04, w + 0.16, 0.08], [0, -h / 2 - 0.04, w + 0.16, 0.08]].forEach(([x, y, bw, bh]) => add(g, box(bw, bh, 0.12), fr, [x, y, 0]));
+      [-1, 1].forEach(sd => add(g, box(0.08, h, 0.12), fr, [sd * (w / 2 + 0.04), 0, 0]));
+    }
+    add(g, cyl(0.55, 0.62, 0.1, 40), plain('#ffc93c'), [0, -h / 2 - 0.1, 0], null, [Math.max(0.6, w / 2), 1, 0.6]);
+  }
+  return g;
+}
+
 export function buildModel(spec, opt = {}) {
   let g;
+  if (spec && spec.t === 'photo' && typeof spec.img === 'string' && spec.img.startsWith('data:image/')) return normalize(buildPhoto(spec));
   if (spec && spec.t === 'parts' && cleanParts(spec.p).length) {
     g = buildParts(spec, opt.edit ? opt.sel : -1);
     if (opt.edit) { g.scale.setScalar(EDIT_SCALE); const w = new THREE.Group(); w.add(g); return w; }
