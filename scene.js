@@ -8,8 +8,51 @@ let boxG, lidPivot, objH, obj = null, mcG, cushion, ground;
 let mode = 'box', cushionOn = false, editOn = false, grid;
 let t = 0, openT = 0, shakeT = 0, hopT = 0, camT = 0, talkT = 0, cheerT = 0;
 const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
-const cushHome = new THREE.Vector3(2.5, -1.02, 1.9), cushTo = new THREE.Vector3();
-let cushT = 1, cushFrom = new THREE.Vector3();
+const cushHome = new THREE.Vector3(0, -1.0, 3.3), cushTo = new THREE.Vector3();
+let cushT = 1, cushFrom = new THREE.Vector3(), landT = 0, activeSide = -1;
+// 방석게임 팀 자리: 왼쪽(청) · 오른쪽(홍). 방석을 잡으면 그 팀 자리로 떨어진다
+const PAD_X = 3.5, PAD_Z = 2.5, TEAM_COL = ['#1e73d8', '#e0403a'];
+const pads = [];
+let teamNames = ['청팀', '홍팀'];
+
+function drawSign(i) {
+  const pd = pads[i]; if (!pd) return;
+  const c = pd.canvas, x = c.getContext('2d'), w = c.width, h = c.height, name = teamNames[i] || '';
+  x.clearRect(0, 0, w, h);
+  x.fillStyle = TEAM_COL[i]; x.beginPath(); x.roundRect(6, 6, w - 12, h - 12, 36); x.fill();
+  x.lineWidth = 10; x.strokeStyle = '#ffffff'; x.stroke();
+  let fs = 120;
+  do { x.font = `${fs}px "Jua","Malgun Gothic",sans-serif`; fs -= 6; } while (x.measureText(name).width > w - 70 && fs > 30);
+  x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(name, w / 2, h / 2 + 8);
+  pd.tex.needsUpdate = true;
+}
+function buildPad(i) {
+  const g = new THREE.Group(), col = TEAM_COL[i];
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.08, 56), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, emissive: col, emissiveIntensity: 0 }));
+  disc.position.y = 0.04; g.add(disc);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.05, 10, 56), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4 }));
+  rim.rotation.x = Math.PI / 2; rim.position.y = 0.08; g.add(rim);
+  const inner = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7 }));
+  inner.rotation.x = -Math.PI / 2; inner.position.y = 0.085; g.add(inner);
+  // 팀 이름 팻말
+  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 200;
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.78), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }));
+  sign.add(board);
+  [-0.7, 0.7].forEach(px => { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.6, 10), new THREE.MeshStandardMaterial({ color: '#ffffff' })); pole.position.set(px, -0.62, -0.02); sign.add(pole); });
+  sign.position.set(0, 0.95, -1.25); sign.rotation.x = -0.12;
+  g.add(sign);
+  g.position.set(i ? PAD_X : -PAD_X, -1.2, PAD_Z);
+  g.rotation.y = i ? -0.22 : 0.22;
+  g.visible = false;
+  return { g, disc, canvas, tex };
+}
+export function setTeams(names) {
+  teamNames = [String(names[0] || ''), String(names[1] || '')];
+  drawSign(0); drawSign(1);
+}
 
 const W = 2.6, H = 2.0, TH = 0.12;
 const ease = x => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
@@ -99,6 +142,8 @@ export function init(canvas, host) {
 
   mcG = buildMC(); mcG.scale.setScalar(1.12); mcG.position.set(-2.5, -1.2, -1.5); mcG.rotation.y = 0.3; mcG.visible = false; scene.add(mcG);
   cushion = buildCushion(); cushion.scale.setScalar(0.75); cushion.position.copy(cushHome); cushion.visible = false; scene.add(cushion);
+  [0, 1].forEach(i => { pads[i] = buildPad(i); scene.add(pads[i].g); drawSign(i); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { drawSign(0); drawSign(1); });
 
   // 디자인 도구의 바닥 눈금
   grid = new THREE.GridHelper(3 * EDIT_SCALE, 6, '#9d83e6', '#cfc3f0');
@@ -132,6 +177,7 @@ export function setCushionMode(on) {
   cushionOn = !!on;
   mcG.visible = cushionOn && mode !== 'preview';
   cushion.visible = cushionOn && mode !== 'preview';
+  pads.forEach(p => { p.g.visible = cushion.visible; });
   if (init.resize) init.resize();
 }
 
@@ -156,6 +202,7 @@ export function setMode(m, snap) {
   boxG.visible = m !== 'preview';
   mcG.visible = cushionOn && m !== 'preview';
   cushion.visible = cushionOn && m !== 'preview';
+  pads.forEach(p => { p.g.visible = cushion.visible; });
   ground.visible = true;
   if (m === 'box') {
     objH.visible = false; lidPivot.rotation.x = 0; boxG.rotation.set(0, 0, 0); boxG.position.set(0, 0, 0);
@@ -175,9 +222,9 @@ export const hop = () => { hopT = 0.45; talkT = 2.2; };
 export const cheer = () => { cheerT = 2.4; };
 
 function cushionMove(to) { cushFrom.copy(cushion.position); cushTo.copy(to); cushT = 0; }
-export function cushionHome() { cushionMove(cushHome); }
-// side: 0 왼쪽 팀, 1 오른쪽 팀
-export function cushionGrab(side) { cushionMove(new THREE.Vector3(side ? 3.6 : -3.6, -0.55, 3.3)); }
+export function cushionHome() { activeSide = -1; cushionMove(cushHome); }
+// side: 0 왼쪽(청팀) 자리, 1 오른쪽(홍팀) 자리로 방석이 날아가 떨어진다
+export function cushionGrab(side) { activeSide = side; cushionMove(new THREE.Vector3(side ? PAD_X : -PAD_X, -0.9, PAD_Z)); }
 
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -221,18 +268,29 @@ function tick() {
     mcG.position.y = y;
   }
   if (cushion.visible) {
+    const S0 = 0.75;
     if (cushT < 1) {
-      cushT = Math.min(1, cushT + dt / 0.5);
+      cushT = Math.min(1, cushT + dt / 0.65);
       const k = ease(cushT);
       cushion.position.lerpVectors(cushFrom, cushTo, k);
-      cushion.position.y += Math.sin(k * Math.PI) * 1.2;
-      cushion.rotation.x = k * Math.PI * 2;
+      cushion.position.y += Math.sin(k * Math.PI) * 2.2;       // 높이 떠올랐다가 떨어진다
+      cushion.rotation.x = k * Math.PI * 2; cushion.rotation.z = 0;
+      cushion.scale.setScalar(S0);
+      if (cushT >= 1) landT = 0.45;
     } else {
-      const held = cushion.position.y > -0.9;
       cushion.rotation.x = 0;
-      cushion.rotation.z = held ? Math.sin(t * 5) * 0.12 : 0;
-      cushion.rotation.y += dt * (held ? 1.5 : 0.3);
+      if (landT > 0) {                                         // 떨어져서 통 하고 눌렸다 펴진다
+        landT -= dt;
+        const q = Math.sin(clamp(1 - landT / 0.45) * Math.PI);
+        cushion.scale.set(S0 * (1 + q * 0.22), S0 * (1 - q * 0.4), S0 * (1 + q * 0.22));
+      } else cushion.scale.setScalar(S0);
+      cushion.rotation.y += dt * (activeSide < 0 ? 0.3 : 0);
     }
+    pads.forEach((p, i) => {
+      const on = i === activeSide;
+      p.disc.material.emissiveIntensity = on ? 0.35 + Math.sin(t * 6) * 0.25 : 0;
+      p.g.scale.setScalar(on ? 1.06 + Math.sin(t * 6) * 0.03 : 1);
+    });
   }
 
   if (camT > 0) {

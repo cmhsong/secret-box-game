@@ -128,6 +128,7 @@ function render() {
 const seg = (act, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 
 function renderHome() {
+  stage.setTeams(S.teams);
   stage.setCushionMode(cushion());
   stage.setMode('box');
   bubble(cushion() ? '방석을 먼저 잡고 정답을 외쳐요!' : '상자 안에 무엇이 있을까요?', cushion() ? 'MC 유재석' : '');
@@ -432,6 +433,7 @@ function startPlay(item, from) {
   clearTimers();
   used.add(item.id);
   cur = { item, from, feats: pickFeats(item.f, S.max), shown: 0, done: false, tries: 0, turn: null, locked: [false, false], choices: makeChoices(item), result: null };
+  stage.setTeams(S.teams);
   stage.setCushionMode(cushion());
   stage.setObject(item.model);
   stage.setMode('box');
@@ -725,7 +727,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (mk && mk.item && ((t.dataset && t.dataset.pk) || t.id === 'ptcolor')) { persistIfSaved(mk.item); if (t.id === 'ptcolor') keepScroll(); return; }
-  if (t.id === 'team0' || t.id === 'team1') { S.teams[+t.id.slice(4)] = t.value.trim().slice(0, 8) || (t.id === 'team0' ? '청팀' : '홍팀'); save(); renderScore(); }
+  if (t.id === 'team0' || t.id === 'team1') { S.teams[+t.id.slice(4)] = t.value.trim().slice(0, 8) || (t.id === 'team0' ? '청팀' : '홍팀'); save(); renderScore(); stage.setTeams(S.teams); }
   if (t.id === 'mksim' && mk) { const it = mk.item; it.model = t.value ? { t: 'cat', id: t.value } : { t: 'shape', s: 'sphere', c: '#fb8c00' }; mk.tab = 'cat'; persistIfSaved(it); keepScroll(); }
   if (t.id === 'mkalias' && mk) { mk.item.alias = t.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean).slice(0, 10); persistIfSaved(mk.item); }
 });

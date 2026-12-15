@@ -177,3 +177,6 @@ kbd { font: 600 13px 'Noto Sans KR', sans-serif; background: #f1ecfb; border: 1p
 .pick { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #f1ecfb; box-shadow: 0 0 0 2px var(--line); cursor: pointer; position: relative; overflow: hidden; font-size: 17px; }
 .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
 @media (max-width: 860px) { .sl { grid-template-columns: 96px 1fr 46px; font-size: 14px; } }
+
+/* 좁은 화면: 3D 자리와 방석이 차례를 보여 주므로 차례 표시는 숨긴다 */
+@media (max-width: 860px) { .teamflag { display: none; } .buzz .btn { font-size: 20px; } }
